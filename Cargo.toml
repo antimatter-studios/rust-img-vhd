@@ -83,7 +83,12 @@ qemu-validation = []
 # held. Cargo.lock now names the one this repository was tested with. To
 # build against an unreleased core, override it locally with
 # `[patch.crates-io]` in an uncommitted .cargo/config.toml; see AGENTS.md.
-rust-fs-core = { version = "0.3.13" }
+# 0.5 is the first with the `layers` feature: the salvage traits and their
+# conformance set, which src/salvage.rs implements.
+rust-fs-core = { version = "0.5.1", features = ["layers"] }
+# Salvage evidence is plain serializable data, as core's trait requires.
+# MIT/Apache-2.0.
+serde = { version = "1", features = ["derive"] }
 # The command-line tool's argument parser, behind the `cli` feature (see the
 # `rust-img-vhd` target above). No derive: the builder API keeps the tool's
 # command a function the man pages and completions can be made from.
