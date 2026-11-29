@@ -25,6 +25,7 @@ pub mod footer;
 pub mod footer_build;
 pub mod format;
 pub mod reader;
+pub mod salvage;
 
 pub use error::{Error, Result};
 pub use footer::{DiskType, Footer};
