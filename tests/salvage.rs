@@ -104,6 +104,7 @@ fn guest() -> Vec<u8> {
 }
 
 /// A whole image in memory.
+// image-in-memory: until rust-fs-core 0.5.2 ships SourceDriver, the next layer.
 struct Memory(Vec<u8>);
 
 impl BlockRead for Memory {
@@ -153,10 +154,12 @@ impl Driver for Vhd {
     }
 
     fn strict(&self, source: &dyn BlockRead) -> Result<(), String> {
+        // image-in-memory: until rust-fs-core 0.5.2 ships SourceDriver, the next layer.
         let mut image = vec![0u8; source.size_bytes() as usize];
         source.read_at(0, &mut image).map_err(|e| e.to_string())?;
         let reader =
             VhdReader::open_on_device(Arc::new(Memory(image))).map_err(|e| e.to_string())?;
+        // image-in-memory: until rust-fs-core 0.5.2 ships SourceDriver, the next layer.
         let mut disk = vec![0u8; reader.virtual_size() as usize];
         reader.read_at(0, &mut disk).map_err(|e| e.to_string())
     }

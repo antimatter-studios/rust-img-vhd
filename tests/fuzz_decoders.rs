@@ -107,24 +107,34 @@ fn corpus_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fuzz/corpus")
 }
 
-fn seeds(corpus: &str) -> Vec<(String, Vec<u8>)> {
+/// The corpus's seeds, by name and path. A seed is read when its turn
+/// comes, so a corpus of whole images is never in memory at once.
+fn seeds(corpus: &str) -> Vec<(String, PathBuf)> {
     let dir = corpus_root().join(corpus);
-    let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
+    let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("reading the corpus directory {}: {e}", dir.display()))
         .map(|entry| {
             let path = entry.expect("corpus directory entry").path();
-            let bytes = std::fs::read(&path)
-                .unwrap_or_else(|e| panic!("reading the seed {}: {e}", path.display()));
             let name = path
                 .file_name()
                 .expect("seed file name")
                 .to_string_lossy()
                 .into_owned();
-            (name, bytes)
+            (name, path)
         })
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+/// The bytes of one seed: the input a mutation rewrites.
+///
+/// Whole, because the mutated case is the working state: a target takes a
+/// byte slice, as `cargo-fuzz` hands the explorer one. The largest image
+/// seed is 2 MiB, and one seed is held at a time.
+fn seed_bytes(path: &std::path::Path) -> Vec<u8> {
+    // image-in-memory: a fuzz case is a byte slice; one seed at a time.
+    std::fs::read(path).unwrap_or_else(|e| panic!("reading the seed {}: {e}", path.display()))
 }
 
 // ---------------------------------------------------------------- mutation
@@ -280,8 +290,12 @@ fn the_corpus_reads_back_what_qemu_img_wrote() {
         images.len()
     );
 
-    for (name, bytes) in images {
-        let dev: std::sync::Arc<dyn fs_core::BlockDevice> = std::sync::Arc::new(Bytes(bytes));
+    for (name, path) in images {
+        // The image as qemu-img wrote it, read where it lies.
+        let dev: std::sync::Arc<dyn fs_core::BlockDevice> = std::sync::Arc::new(
+            fs_core::FileDevice::open(&path)
+                .unwrap_or_else(|e| panic!("{name}: opening {}: {e}", path.display())),
+        );
         let reader = img_vhd::VhdReader::open_on_device(dev)
             .unwrap_or_else(|e| panic!("{name}: an image qemu-img wrote would not open: {e}"));
 
@@ -343,7 +357,8 @@ fn deterministic_mutations_of_real_images_are_survived() {
     let worker_current = Arc::clone(&current);
     let worker = std::thread::spawn(move || {
         for target in targets() {
-            for (seed_name, bytes) in seeds(target.corpus) {
+            for (seed_name, path) in seeds(target.corpus) {
+                let bytes = seed_bytes(&path);
                 for start in 0..SEEDS {
                     let mut rng = Rng::new(start);
                     for case in 0..CASES_PER_SEED {
