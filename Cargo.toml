@@ -111,6 +111,12 @@ saphyr = "0.0.12"
 # test harness. Test-only.
 serde_json = "1"
 toml = "1.1.5"
+# The same rust-fs-core, with `test-support` for the tests only: its
+# FileVolume keeps a test's disk image in a sparse temp file, never in
+# memory, and 0.5.2 is the first release with it. The salvage conformance
+# set's SourceDriver, which reads its images from those files, ships in the
+# same release. A consumer of this crate never sees the feature.
+rust-fs-core = { version = "0.5.1", features = ["layers", "test-support"] }
 
 [profile.release]
 lto = true
@@ -151,3 +157,7 @@ required-features = ["qemu-validation"]
 name = "cli_write"
 path = "tests/cli_write.rs"
 required-features = ["cli"]
+
+# TEMPORARY: remove when rust-fs-core 0.5.2 is published.
+[patch.crates-io]
+rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", rev = "b81193d2ea2691f18f01ddec697466332493d03f" }
