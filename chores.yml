@@ -334,6 +334,7 @@ tasks:
       - bash ../rust-fs-core/scripts/changelog-check.sh
       - bash ../rust-fs-core/scripts/features-check.sh
       - tests/scripts/test-no-consumer-names.sh
+      - tests/scripts/test-images-stay-on-disk.sh
       - cargo fmt --check
       - cargo clippy --locked --all-targets --features cli -- -D warnings
 

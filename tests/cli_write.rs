@@ -13,6 +13,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod common;
+use common::{first_difference, snapshot};
+
 const TOOL: &str = env!("CARGO_BIN_EXE_rust-img-vhd");
 
 fn scratch(name: &str) -> PathBuf {
@@ -52,7 +55,7 @@ fn write_refuses_an_input_past_the_virtual_disk_by_its_length() {
     let vhd = dir.join("small.vhd");
     let input = dir.join("huge.bin");
     create_dynamic(&vhd, "16M");
-    let before = std::fs::read(&vhd).unwrap();
+    let before = snapshot(&vhd);
 
     // Twice the disk. Not sparse-sized: Windows allocates what set_len
     // asks for, so this stays small enough to exist on any runner.
@@ -74,7 +77,7 @@ fn write_refuses_an_input_past_the_virtual_disk_by_its_length() {
         "refused, but not by its length: {stderr}"
     );
     assert!(
-        std::fs::read(&vhd).unwrap() == before,
+        first_difference(&vhd, &before).is_none(),
         "the refused write changed the image"
     );
 
@@ -101,7 +104,7 @@ fn write_refuses_a_piped_input_past_the_virtual_disk_before_writing() {
     let dir = scratch("pipe-past-end");
     let vhd = dir.join("small.vhd");
     create_dynamic(&vhd, "1M");
-    let before = std::fs::read(&vhd).unwrap();
+    let before = snapshot(&vhd);
 
     let mut child = img(&[vhd.to_str().unwrap(), "write", "--offset", "4096"])
         .stdin(Stdio::piped())
@@ -122,7 +125,7 @@ fn write_refuses_a_piped_input_past_the_virtual_disk_before_writing() {
     );
     assert!(stderr.contains("more than"), "{stderr}");
     assert!(
-        std::fs::read(&vhd).unwrap() == before,
+        first_difference(&vhd, &before).is_none(),
         "the refused write changed the image"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -135,7 +138,7 @@ fn write_refuses_the_image_as_its_own_input() {
     let dir = scratch("self");
     let vhd = dir.join("self.vhd");
     create_dynamic(&vhd, "64M");
-    let before = std::fs::read(&vhd).unwrap();
+    let before = snapshot(&vhd);
 
     // Through a different spelling of the same path, too.
     let spelled = dir.join(".").join("self.vhd");
@@ -144,7 +147,7 @@ fn write_refuses_the_image_as_its_own_input() {
     assert!(!wrote.status.success(), "an image was written into itself");
     assert!(stderr.contains("is the image being written"), "{stderr}");
     assert!(
-        std::fs::read(&vhd).unwrap() == before,
+        first_difference(&vhd, &before).is_none(),
         "the refused write changed the image"
     );
     let _ = std::fs::remove_dir_all(&dir);

@@ -32,7 +32,9 @@ use std::path::Path;
 use std::process::Command;
 
 mod common;
-use common::{tmp_path_with, TempPath};
+use common::{
+    first_mismatch, read_region, read_tail, tmp_path_with, write_generated, write_region, TempPath,
+};
 use img_vhd::footer::FOOTER_SIZE;
 use img_vhd::footer_build::chs_for_size;
 use img_vhd::{footer::DiskType, VhdReader};
@@ -119,8 +121,16 @@ fn qemu_vpc_virtual_size(path: &Path) -> u64 {
     v["virtual-size"].as_u64().expect("virtual-size is u64")
 }
 
-fn pattern(len: usize) -> Vec<u8> {
-    (0..len).map(|i| (i % 251) as u8).collect()
+/// Byte `i` of the raw pattern the cross-read tests convert: written to a
+/// file a mebibyte at a time, and compared the same way.
+fn pattern(i: u64) -> u8 {
+    (i % 251) as u8
+}
+
+/// The first offset of `r`'s virtual disk, within `len`, that is not
+/// `expected`'s byte, read a mebibyte at a time.
+fn first_misread(r: &VhdReader, len: u64, expected: impl Fn(u64) -> u8) -> Option<u64> {
+    first_mismatch(len, |at, buf| r.read_at(at, buf).unwrap(), expected)
 }
 
 /// The `(cylinders, heads, sectors_per_track)` triple out of the
@@ -129,9 +139,7 @@ fn pattern(len: usize) -> Vec<u8> {
 /// Reading the reference tool's own footer is the point: it is the one
 /// number in this suite that our code had no hand in producing.
 fn footer_geometry(path: &Path) -> (u16, u8, u8) {
-    let bytes = std::fs::read(path).expect("read image");
-    assert!(bytes.len() >= FOOTER_SIZE, "image shorter than a footer");
-    let footer = &bytes[bytes.len() - FOOTER_SIZE..];
+    let footer = read_tail(path, FOOTER_SIZE);
     (
         u16::from_be_bytes([footer[56], footer[57]]),
         footer[58],
@@ -194,14 +202,16 @@ fn our_reader_matches_qemu_populated_pattern() {
     let raw = raw_path("pat-src");
     let vhd = vhd_path("pat-dst");
 
-    let data = pattern(512 * 1024);
-    std::fs::write(&raw, &data).unwrap();
+    let len = 512 * 1024;
+    write_generated(&raw, len, pattern);
     qemu_convert_raw_to_vpc(&raw, &vhd);
 
     let r = VhdReader::open(&vhd).unwrap();
-    let mut buf = vec![0u8; data.len()];
-    r.read_at(0, &mut buf).unwrap();
-    assert_eq!(buf, data, "byte mismatch reading qemu-produced VHD");
+    assert_eq!(
+        first_misread(&r, len, pattern),
+        None,
+        "byte mismatch reading qemu-produced VHD"
+    );
 }
 
 /// Several populated blocks, packed by the reference tool, still open
@@ -215,26 +225,34 @@ fn our_reader_matches_qemu_populated_pattern() {
 /// overlap check that was a sector too strict would pass here unseen.
 #[test]
 fn our_reader_opens_blocks_the_reference_tool_packed_end_to_end() {
-    const MIB: usize = 1024 * 1024;
+    const MIB: u64 = 1024 * 1024;
     let raw = raw_path("packed-src");
     let vhd = vhd_path("packed-dst");
 
-    let mut data = pattern(8 * MIB);
-    data[4 * MIB..6 * MIB].fill(0);
-    std::fs::write(&raw, &data).unwrap();
+    let len = 8 * MIB;
+    let data = |i: u64| {
+        if (4 * MIB..6 * MIB).contains(&i) {
+            0
+        } else {
+            pattern(i)
+        }
+    };
+    write_generated(&raw, len, data);
     qemu_convert_raw_to_vpc(&raw, &vhd);
 
-    let bytes = std::fs::read(&vhd).unwrap();
-    let be32 = |o: usize| u32::from_be_bytes(bytes[o..o + 4].try_into().unwrap());
-    let be64 = |o: usize| u64::from_be_bytes(bytes[o..o + 8].try_into().unwrap());
-    let footer = bytes.len() - FOOTER_SIZE;
-    let dyn_hdr = be64(footer + 16) as usize;
-    let bat = be64(dyn_hdr + 16) as usize;
-    let entries = be32(dyn_hdr + 28) as usize;
-    let block_size = be32(dyn_hdr + 32) as u64;
+    // The footer, the dynamic header it points at and the BAT that points
+    // at: each read where it lies, not out of a copy of the whole image.
+    let be32 = |b: &[u8], o: usize| u32::from_be_bytes(b[o..o + 4].try_into().unwrap());
+    let be64 = |b: &[u8], o: usize| u64::from_be_bytes(b[o..o + 8].try_into().unwrap());
+    let footer = read_tail(&vhd, FOOTER_SIZE);
+    let dyn_hdr = read_region(&vhd, be64(&footer[..], 16), 1024);
+    let bat_at = be64(&dyn_hdr[..], 16);
+    let entries = be32(&dyn_hdr[..], 28) as usize;
+    let block_size = be32(&dyn_hdr[..], 32) as u64;
+    let bat = read_region(&vhd, bat_at, 4 * entries);
     let bitmap = (block_size / 512).div_ceil(8).div_ceil(512) * 512;
     let mut allocated: Vec<u64> = (0..entries)
-        .map(|i| be32(bat + 4 * i))
+        .map(|i| be32(&bat[..], 4 * i))
         .filter(|&e| e != u32::MAX)
         .map(|e| e as u64 * 512)
         .collect();
@@ -249,10 +267,8 @@ fn our_reader_opens_blocks_the_reference_tool_packed_end_to_end() {
     );
 
     let r = VhdReader::open(&vhd).expect("an image the reference tool packed must open");
-    let mut buf = vec![0u8; data.len()];
-    r.read_at(0, &mut buf).unwrap();
     assert!(
-        buf == data,
+        first_misread(&r, len, data).is_none(),
         "byte mismatch reading a multi-block qemu-produced VHD"
     );
 }
@@ -271,12 +287,7 @@ fn a_damaged_trailing_footer_is_recovered_from_the_mirror_like_the_reference_too
     let len = std::fs::metadata(&vhd).unwrap().len();
     let intact_size = qemu_vpc_virtual_size(&vhd);
 
-    let zero = |at: u64| {
-        use std::io::{Seek, SeekFrom, Write};
-        let mut f = std::fs::OpenOptions::new().write(true).open(&vhd).unwrap();
-        f.seek(SeekFrom::Start(at)).unwrap();
-        f.write_all(&[0u8; FOOTER_SIZE]).unwrap();
-    };
+    let zero = |at: u64| write_region(&vhd, at, &[0u8; FOOTER_SIZE]);
 
     zero(len - FOOTER_SIZE as u64);
     assert_eq!(
@@ -317,7 +328,7 @@ fn qemu_extracts_bytes_from_vhd_we_created() {
     drop(r);
 
     qemu_convert_vpc_to_raw(&vhd, &raw);
-    let out = std::fs::read(&raw).unwrap();
+    let out = read_region(&raw, 0, 8192 + payload.len());
     assert_eq!(&out[8192..8192 + payload.len()], payload);
     assert!(
         out[..8192].iter().all(|&b| b == 0),
@@ -360,23 +371,27 @@ fn qemu_reads_a_dynamic_vhd_we_created_and_wrote() {
     let r = VhdReader::open(&vhd).unwrap();
     assert_eq!(r.disk_type(), DiskType::Dynamic);
     assert_eq!(r.virtual_size(), qemu_vpc_virtual_size(&vhd));
-    let size = r.virtual_size() as usize;
+    let size = r.virtual_size();
     drop(r);
 
     qemu_convert_vpc_to_raw(&vhd, &raw);
-    let theirs = std::fs::read(&raw).unwrap();
-    let mut expected = vec![0u8; size];
-    for (offset, len, fill) in writes {
-        for j in 0..len {
-            expected[offset as usize + j] = fill.wrapping_add(j as u8);
-        }
-    }
+    // What the disk holds, byte by byte: the writes, and zeros around them.
+    let expected = |i: u64| {
+        writes
+            .iter()
+            .find(|(offset, len, _)| (*offset..*offset + *len as u64).contains(&i))
+            .map_or(0, |(offset, _, fill)| fill.wrapping_add((i - offset) as u8))
+    };
     assert_eq!(
-        theirs.len(),
-        expected.len(),
+        std::fs::metadata(&raw).unwrap().len(),
+        size,
         "qemu-img's raw is a different size"
     );
-    let first_difference = theirs.iter().zip(&expected).position(|(a, b)| a != b);
+    let first_difference = first_mismatch(
+        size,
+        |at, buf| buf.copy_from_slice(&read_region(&raw, at, buf.len())),
+        expected,
+    );
     assert_eq!(
         first_difference, None,
         "qemu-img read a different byte from our dynamic image"
@@ -391,16 +406,17 @@ fn qemu_reads_a_dynamic_vhd_we_created_and_wrote() {
 /// field selects the reading deterministically, on one binary -- it is
 /// not a difference between qemu versions (#37).
 fn qemu_chs_derived_size(path: &Path) -> u64 {
+    // The copy is the operating system's, and only its footer is patched:
+    // the image is never read into this process.
     let copy = vhd_path("chs-reading");
-    let mut bytes = std::fs::read(path).unwrap();
-    let at = bytes.len() - FOOTER_SIZE;
-    bytes[at + 28..at + 32].copy_from_slice(b"vpc ");
-    bytes[at + 64..at + 68].fill(0);
-    let sum = !bytes[at..]
-        .iter()
-        .fold(0u32, |a, &b| a.wrapping_add(b as u32));
-    bytes[at + 64..at + 68].copy_from_slice(&sum.to_be_bytes());
-    std::fs::write(&copy, &bytes).unwrap();
+    std::fs::copy(path, &copy).unwrap();
+    let mut footer = read_tail(&copy, FOOTER_SIZE);
+    footer[28..32].copy_from_slice(b"vpc ");
+    footer[64..68].fill(0);
+    let sum = !footer.iter().fold(0u32, |a, &b| a.wrapping_add(b as u32));
+    footer[64..68].copy_from_slice(&sum.to_be_bytes());
+    let at = std::fs::metadata(&copy).unwrap().len() - FOOTER_SIZE as u64;
+    write_region(&copy, at, &footer);
     qemu_vpc_virtual_size(&copy)
 }
 
@@ -564,24 +580,13 @@ fn qemu_geometry_is_a_fixed_point_of_our_ladder() {
 /// point: the bound this exercises has to hold for the images other
 /// producers write, not only for the fixtures in `synthetic.rs`.
 fn bat_location(path: &Path) -> (u64, u32) {
-    let bytes = std::fs::read(path).expect("read image");
-    let data_offset = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
-    let h = &bytes[data_offset as usize..data_offset as usize + 1024];
+    let mirror = read_region(path, 0, FOOTER_SIZE);
+    let data_offset = u64::from_be_bytes(mirror[16..24].try_into().unwrap());
+    let h = read_region(path, data_offset, 1024);
     (
         u64::from_be_bytes(h[16..24].try_into().unwrap()),
         u32::from_be_bytes(h[28..32].try_into().unwrap()),
     )
-}
-
-fn patch(path: &Path, off: u64, bytes: &[u8]) {
-    use std::io::{Seek, SeekFrom, Write};
-    let mut f = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .unwrap();
-    f.seek(SeekFrom::Start(off)).unwrap();
-    f.write_all(bytes).unwrap();
 }
 
 /// A BAT entry naming the image's own metadata is refused, on an image
@@ -598,23 +603,25 @@ fn a_bat_entry_in_the_metadata_is_refused_on_a_qemu_produced_image() {
     let raw = raw_path("bat-src");
     let vhd = vhd_path("bat-dst");
 
-    let data = pattern(3 * 1024 * 1024);
-    std::fs::write(&raw, &data).unwrap();
+    let len = 3 * 1024 * 1024;
+    write_generated(&raw, len, pattern);
     qemu_convert_raw_to_vpc(&raw, &vhd);
 
     // Positive control: the untouched image opens and reads.
     {
         let r = VhdReader::open(&vhd).unwrap();
         assert_eq!(r.disk_type(), DiskType::Dynamic);
-        let mut buf = vec![0u8; data.len()];
-        r.read_at(0, &mut buf).unwrap();
-        assert_eq!(buf, data, "byte mismatch on the untouched qemu image");
+        assert_eq!(
+            first_misread(&r, len, pattern),
+            None,
+            "byte mismatch on the untouched qemu image"
+        );
     }
 
     let (bat_off, entries) = bat_location(&vhd);
     assert!(entries > 0, "qemu image should have BAT entries");
     // Sector 0 is the footer mirror.
-    patch(&vhd, bat_off, &0u32.to_be_bytes());
+    write_region(&vhd, bat_off, &0u32.to_be_bytes());
 
     let err = VhdReader::open(&vhd)
         .err()

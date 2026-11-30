@@ -18,7 +18,9 @@ use img_vhd::dynamic::{
 };
 use img_vhd::footer::{compute_checksum as footer_cs, FOOTER_COOKIE, FOOTER_SIZE};
 mod common;
-use common::{cwd_path_with, tmp_path_with, TempPath};
+use common::{
+    cwd_path_with, first_difference, read_region, read_tail, snapshot, tmp_path_with, TempPath,
+};
 use img_vhd::{DiskType, VhdReader};
 
 fn tmp_path(name: &str) -> TempPath {
@@ -505,8 +507,8 @@ fn create_fixed_writes_a_geometry_that_describes_its_whole_size() {
     ] {
         let path = tmp_path(&format!("create_chs_{requested}"));
         let r = VhdReader::create_fixed(&path, requested).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let footer = &bytes[bytes.len() - FOOTER_SIZE..];
+        let file_len = std::fs::metadata(&path).unwrap().len();
+        let footer = read_tail(&path, FOOTER_SIZE);
         let current = u64::from_be_bytes(footer[48..56].try_into().unwrap());
         let c = u16::from_be_bytes([footer[56], footer[57]]) as u64;
         let (h, s) = (footer[58] as u64, footer[59] as u64);
@@ -519,7 +521,7 @@ fn create_fixed_writes_a_geometry_that_describes_its_whole_size() {
         assert_eq!(current, expected, "{requested}: current_size");
         assert_eq!(r.virtual_size(), expected, "{requested}: virtual_size");
         assert_eq!(
-            bytes.len() as u64,
+            file_len,
             expected + FOOTER_SIZE as u64,
             "{requested}: the data area must match the size the footer declares"
         );
@@ -1348,8 +1350,7 @@ fn dynamic_with_bat_and_footer_at(name: &str, entries: [u32; 2], footer_off: u64
     let path = tmp_path(name);
     let block: Vec<u8> = (0u8..=255u8).cycle().take(4096).collect();
     build_dynamic_vhd(&path, &block, 0xFF);
-    let bytes = std::fs::read(&path).unwrap();
-    let footer = bytes[bytes.len() - FOOTER_SIZE..].to_vec();
+    let footer = read_tail(&path, FOOTER_SIZE);
     patch(&path, footer_off, &footer);
     patch(&path, FIXTURE_BAT_OFFSET, &entries[0].to_be_bytes());
     patch(&path, FIXTURE_BAT_OFFSET + 4, &entries[1].to_be_bytes());
@@ -1414,7 +1415,7 @@ fn differencing_with_locator(
     let child = tmp_path(&format!("{name}_child"));
     build_differencing_vhd(&child, &parent, 0xFF, 0x11);
 
-    let mut hdr = std::fs::read(&child).unwrap()[512..512 + DYN_HEADER_SIZE].to_vec();
+    let mut hdr = read_region(&child, 512, DYN_HEADER_SIZE);
     let at = (LOCATOR0 - 512) as usize;
     hdr[at..at + 4].copy_from_slice(code);
     hdr[at + 4..at + 8].copy_from_slice(&space.to_be_bytes());
@@ -1701,8 +1702,7 @@ fn the_unmodified_fixture_still_opens_and_reads() {
 fn dynamic_with_unaligned_length(name: &str) -> TempPath {
     let path = tmp_path(name);
     build_dynamic_vhd_all_sparse(&path);
-    let bytes = std::fs::read(&path).unwrap();
-    let footer = bytes[bytes.len() - FOOTER_SIZE..].to_vec();
+    let footer = read_tail(&path, FOOTER_SIZE);
     let mut f = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -2327,13 +2327,12 @@ fn a_first_allocation_that_fails_part_way_leaves_an_image_that_opens() {
         }
         // The trailing copy, not just "it opens": open now falls back to
         // the offset-0 mirror, which would hide a footer this lost.
-        let bytes = std::fs::read(&*path).unwrap();
-        let tail = &bytes[bytes.len() - FOOTER_SIZE..];
+        let tail = read_tail(&path, FOOTER_SIZE);
         assert_eq!(
             &tail[..8],
             FOOTER_COOKIE,
             "{what}: the file no longer ends in a footer (len {})",
-            bytes.len()
+            std::fs::metadata(&*path).unwrap().len()
         );
         let r = VhdReader::open(&path)
             .unwrap_or_else(|e| panic!("{what}: the image no longer opens: {e:?}"));
@@ -2372,13 +2371,12 @@ fn a_short_write_of_the_new_footer_is_written_again_whole() {
         r.write_at(0, &[0xAB; 16])
             .expect("the retried footer lets the write finish");
     }
-    let bytes = std::fs::read(&*path).unwrap();
     assert_eq!(
-        bytes.len() as u64,
+        std::fs::metadata(&*path).unwrap().len(),
         file_len_after_allocations(1),
         "the file ends mid-sector"
     );
-    assert_eq!(&bytes[bytes.len() - FOOTER_SIZE..][..8], FOOTER_COOKIE);
+    assert_eq!(&read_tail(&path, FOOTER_SIZE)[..8], FOOTER_COOKIE);
     let r = VhdReader::open(&path).unwrap();
     let mut buf = [0u8; 16];
     r.read_at(0, &mut buf).unwrap();
@@ -2546,7 +2544,7 @@ fn an_allocation_onto_a_device_that_cannot_grow_leaves_the_image_untouched() {
 
     let path = tmp_path("alloc_on_a_fixed_length_device");
     build_dynamic_vhd_all_sparse(&path);
-    let before = std::fs::read(&*path).unwrap();
+    let before = snapshot(&path);
     {
         let dev = Arc::new(NeverGrows(fs_core::FileDevice::open_rw(&path).unwrap()));
         let r = VhdReader::open_rw_on_device(dev).unwrap();
@@ -2559,8 +2557,8 @@ fn an_allocation_onto_a_device_that_cannot_grow_leaves_the_image_untouched() {
         );
     }
     assert_eq!(
-        std::fs::read(&*path).unwrap(),
-        before,
+        first_difference(&path, &before),
+        None,
         "an allocation that could not get its room still changed the image"
     );
     VhdReader::open(&path).expect("the image must still open");

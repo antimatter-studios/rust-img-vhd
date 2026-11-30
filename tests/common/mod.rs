@@ -1,13 +1,137 @@
 //! Shared test fixtures.
 //!
-//! Only the temp-path type lives here so far. The *byte-level* fixtures
-//! deliberately stay in each test file, writing literal offsets rather
-//! than importing `img_vhd::format` — see that module's docs for why the
-//! second opinion is worth the repetition.
+//! The temp-path type, and the file helpers that keep a test's disk images
+//! on disk. The *byte-level* fixtures deliberately stay in each test file,
+//! writing literal offsets rather than importing `img_vhd::format` — see
+//! that module's docs for why the second opinion is worth the repetition.
+//!
+//! # Disk images live on disk
+//!
+//! A test reads the structure it inspects, never the whole image: a footer
+//! is the last 512 bytes, a header is its own 1 KiB. Comparing two images,
+//! or an image with what it should hold, goes a mebibyte at a time. An
+//! image read whole into a `Vec` is held for as long as the test runs, and
+//! libtest runs many tests at once, so a few hundred MiB per test becomes
+//! gigabytes per binary. `tests/scripts/test-images-stay-on-disk.sh`
+//! refuses a whole-file read coming back.
 
 #![allow(dead_code)] // each test binary uses a subset
 
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+
+/// How much of an image a comparison or a generated file holds at once.
+pub const CHUNK: usize = 1 << 20;
+
+/// The `len` bytes at `offset` of the file at `path`: a structure to
+/// inspect, never a whole image.
+pub fn read_region(path: &Path, offset: u64, len: usize) -> Vec<u8> {
+    let mut file = File::open(path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+    file.seek(SeekFrom::Start(offset)).expect("seek the image");
+    let mut buf = vec![0u8; len];
+    file.read_exact(&mut buf)
+        .unwrap_or_else(|e| panic!("read {len} bytes at {offset} of {}: {e}", path.display()));
+    buf
+}
+
+/// The last `len` bytes of the file at `path`: a VHD's footer, for one.
+pub fn read_tail(path: &Path, len: usize) -> Vec<u8> {
+    let size = std::fs::metadata(path)
+        .unwrap_or_else(|e| panic!("measure {}: {e}", path.display()))
+        .len();
+    assert!(
+        size >= len as u64,
+        "{} is {size} bytes, shorter than the {len} asked for",
+        path.display()
+    );
+    read_region(path, size - len as u64, len)
+}
+
+/// Write `bytes` at `offset` of the existing file at `path`.
+pub fn write_region(path: &Path, offset: u64, bytes: &[u8]) {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+    file.seek(SeekFrom::Start(offset)).expect("seek the image");
+    file.write_all(bytes)
+        .unwrap_or_else(|e| panic!("write {} bytes at {offset}: {e}", bytes.len()));
+}
+
+/// Create the file at `path`, `len` bytes long, byte `i` being `byte(i)`,
+/// written a mebibyte at a time.
+pub fn write_generated(path: &Path, len: u64, byte: impl Fn(u64) -> u8) {
+    let mut file = File::create(path).unwrap_or_else(|e| panic!("create {}: {e}", path.display()));
+    let mut chunk = vec![0u8; CHUNK];
+    let mut at = 0u64;
+    while at < len {
+        let want = CHUNK.min((len - at) as usize);
+        for (i, b) in chunk[..want].iter_mut().enumerate() {
+            *b = byte(at + i as u64);
+        }
+        file.write_all(&chunk[..want]).expect("write the image");
+        at += want as u64;
+    }
+}
+
+/// The first offset in `0..len` at which `read` disagrees with `expected`,
+/// a mebibyte at a time. `read(at, buf)` fills `buf` with the bytes at
+/// `at`: a file's, or a reader's virtual disk's.
+pub fn first_mismatch(
+    len: u64,
+    mut read: impl FnMut(u64, &mut [u8]),
+    expected: impl Fn(u64) -> u8,
+) -> Option<u64> {
+    let mut chunk = vec![0u8; CHUNK];
+    let mut at = 0u64;
+    while at < len {
+        let want = CHUNK.min((len - at) as usize);
+        read(at, &mut chunk[..want]);
+        if let Some(i) = (0..want).find(|&i| chunk[i] != expected(at + i as u64)) {
+            return Some(at + i as u64);
+        }
+        at += want as u64;
+    }
+    None
+}
+
+/// The first offset at which the files at `a` and `b` differ, a mebibyte
+/// of each at a time; their common length when one is a prefix of the
+/// other.
+pub fn first_difference(a: &Path, b: &Path) -> Option<u64> {
+    let open = |p: &Path| File::open(p).unwrap_or_else(|e| panic!("open {}: {e}", p.display()));
+    let (mut left, mut right) = (open(a), open(b));
+    let (la, lb) = (
+        left.metadata().expect("measure a").len(),
+        right.metadata().expect("measure b").len(),
+    );
+    let len = la.min(lb);
+    let mut theirs = vec![0u8; CHUNK];
+    let mut ours = vec![0u8; CHUNK];
+    let mut at = 0u64;
+    while at < len {
+        let want = CHUNK.min((len - at) as usize);
+        left.read_exact(&mut ours[..want]).expect("read a");
+        right.read_exact(&mut theirs[..want]).expect("read b");
+        if let Some(i) = (0..want).find(|&i| ours[i] != theirs[i]) {
+            return Some(at + i as u64);
+        }
+        at += want as u64;
+    }
+    (la != lb).then_some(len)
+}
+
+/// A copy of the file at `path` beside it, made by the operating system
+/// rather than through this process's memory, removed on drop: the
+/// "before" of a before/after comparison.
+pub fn snapshot(path: &Path) -> TempPath {
+    let mut copy = path.as_os_str().to_owned();
+    copy.push(".before");
+    let copy = TempPath(PathBuf::from(copy));
+    std::fs::copy(path, &*copy).unwrap_or_else(|e| panic!("copy {}: {e}", path.display()));
+    copy
+}
 
 /// A temp-file path that removes its file on drop.
 ///
