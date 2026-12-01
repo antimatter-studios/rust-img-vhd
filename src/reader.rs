@@ -24,6 +24,7 @@
 //! Differencing parents are always opened path-relative — the on-device
 //! entry points reject differencing images that reference a parent.
 
+use crate::bat::{Bat, Rules};
 use crate::dynamic::{DynamicHeader, BAT_UNALLOCATED, DYN_HEADER_SIZE};
 use crate::error::{Error, Result};
 use crate::footer::{DiskType, Footer, FOOTER_COOKIE, FOOTER_SIZE};
@@ -53,19 +54,15 @@ pub struct VhdReader {
     /// `None` for fixed disks. For dynamic and differencing, the
     /// parsed dynamic header.
     dynamic: Option<DynamicHeader>,
-    /// `None` for fixed disks. For dynamic/differencing, the cached
-    /// in-memory BAT, `max_table_entries * 4` bytes.
-    ///
-    /// Bounded at open: the table must describe at least the declared
-    /// virtual size and must fit inside the image. Before that check the
-    /// comment here claimed it was "always small", which was an
-    /// assertion about a field read straight off disk.
+    /// `None` for fixed disks. For dynamic/differencing, the BAT: a
+    /// bounded cache of its pages, whatever `max_table_entries` is (see
+    /// [`crate::bat`]).
     ///
     /// This is the write lock for sparse images, not merely a container
     /// lock, and [`VhdReader::write_sparse`] holds it across one whole
     /// block's write rather than just around the entry read. See that
     /// function for what breaks otherwise.
-    bat: Mutex<Option<Vec<u32>>>,
+    bat: Mutex<Option<Bat>>,
     /// Cached size of one block bitmap in bytes (sector-padded).
     bitmap_size: u64,
     /// Differencing parent, if any. Always opened read-only — writes
@@ -238,16 +235,12 @@ impl VhdReader {
 
                 // BAT.
                 //
-                // `max_table_entries` comes straight off disk. Bounding it
-                // before allocating is the whole point: it is a u32, so an
-                // unbounded read of it asks for up to 16 GiB on a hostile
-                // or corrupt image, before a single byte of the table has
-                // been read.
-                //
-                // Two bounds, and both are the image's own arithmetic
-                // rather than a number invented here. The table must
-                // describe at least the declared virtual size, and it
-                // cannot be larger than the file it lives in.
+                // `max_table_entries` comes straight off disk: a u32, so a
+                // table of up to 16 GiB. It is never held whole (see
+                // `crate::bat`), and it is bounded by the image's own
+                // arithmetic before a byte of it is read: it must describe
+                // at least the declared virtual size, and it cannot be
+                // larger than the file it lives in.
                 let bat_entries = dyn_hdr.max_table_entries as usize;
                 let bat_bytes_len = (bat_entries as u64)
                     .checked_mul(4)
@@ -272,14 +265,6 @@ impl VhdReader {
                     return Err(Error::Corrupt("BAT extends past the end of the image"));
                 }
 
-                let mut bat_bytes = vec![0u8; bat_bytes_len as usize];
-                dev.read_at(dyn_hdr.table_offset, &mut bat_bytes)
-                    .map_err(fs_core_to_vhd_error)?;
-                let mut bat = Vec::with_capacity(bat_entries);
-                for chunk in bat_bytes.chunks_exact(4) {
-                    bat.push(u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-                }
-
                 let bitmap_size = dyn_hdr.bitmap_size_bytes();
 
                 // The table's SIZE was bounded above; its CONTENTS were
@@ -295,7 +280,7 @@ impl VhdReader {
                 //
                 // where the block really holds 00 01 02 03 04 05 06 07.
                 //
-                // So walk the table once, here, where the numbers that
+                // So the table is walked once, here, where the numbers that
                 // bound it have all just been computed. An image whose
                 // table cannot be believed is refused before a caller
                 // holds a reader for it, rather than one block at a time
@@ -348,43 +333,35 @@ impl VhdReader {
                     next_alloc
                 };
 
-                let mut allocated: Vec<u32> = Vec::new();
-                for &entry in &bat {
-                    if entry == BAT_UNALLOCATED {
-                        continue;
+                // Each parent locator payload of a differencing image, to be
+                // told during the walk whether a block lands on it. One with
+                // an extent that overflows is refused below.
+                let mut payloads = [None; 8];
+                if footer.disk_type == DiskType::Differencing {
+                    for (payload, loc) in payloads.iter_mut().zip(&dyn_hdr.parent_locators) {
+                        if loc.platform_code != [0; 4] && loc.platform_data_length != 0 {
+                            let start = loc.platform_data_offset;
+                            *payload = start
+                                .checked_add(u64::from(loc.platform_data_length))
+                                .map(|end| (start, end));
+                        }
                     }
-                    let block_off = (entry as u64) * SECTOR_SIZE;
-                    if block_off < data_start {
-                        return Err(Error::Corrupt(
-                            "BAT entry names a block inside the image's own metadata",
-                        ));
-                    }
-                    let block_end = block_off
-                        .checked_add(block_total)
-                        .ok_or(Error::Corrupt("BAT entry's block extent overflows"))?;
-                    if block_end > data_end {
-                        return Err(Error::Corrupt(
-                            "BAT entry names a block running into the trailing footer or past it",
-                        ));
-                    }
-                    allocated.push(entry);
                 }
-                // Two blocks sharing any byte is an aliased image: a write
-                // through one virtual block silently changes another, and
-                // one block's bitmap can be served as another's data.
-                // Each entry owns `block_total` bytes, not one sector, so
-                // equal entries are only the extreme case -- after one
-                // sort, neighbours must be at least a whole block apart.
-                // Real writers, this crate's allocator included, pack
-                // blocks exactly `block_total` apart, which `>=` accepts.
-                allocated.sort_unstable();
-                if allocated.windows(2).any(|w| {
-                    (w[1] as u64) * SECTOR_SIZE < (w[0] as u64) * SECTOR_SIZE + block_total
-                }) {
-                    return Err(Error::Corrupt("two BAT entries name overlapping blocks"));
-                }
-                let next_alloc = match allocated.last() {
-                    Some(&last) if footer_from_mirror => {
+                // Every entry inside the data area, and no two blocks
+                // sharing a byte.
+                let (bat, walked) = Bat::open(
+                    &*dev,
+                    dyn_hdr.table_offset,
+                    bat_entries,
+                    &Rules {
+                        data_start,
+                        data_end,
+                        block_total,
+                        payloads,
+                    },
+                )?;
+                let next_alloc = match walked.highest {
+                    Some(last) if footer_from_mirror => {
                         next_alloc.max((last as u64) * SECTOR_SIZE + block_total)
                     }
                     _ => next_alloc,
@@ -407,7 +384,9 @@ impl VhdReader {
                 // images; the length is unambiguous.
                 if footer.disk_type == DiskType::Differencing {
                     let dyn_header_end = footer.data_offset + DYN_HEADER_SIZE as u64;
-                    for loc in &dyn_hdr.parent_locators {
+                    for (loc, &on_a_block) in
+                        dyn_hdr.parent_locators.iter().zip(&walked.payload_hit)
+                    {
                         if loc.platform_code == [0; 4] || loc.platform_data_length == 0 {
                             continue;
                         }
@@ -425,18 +404,10 @@ impl VhdReader {
                                 "parent locator payload overlaps the image's metadata",
                             ));
                         }
-                        // `allocated` is sorted and its blocks do not
-                        // overlap, so the last block starting before
-                        // `end` reaches furthest; if it stops short of
-                        // `start`, every earlier one does too.
-                        let before_end =
-                            allocated.partition_point(|&e| (e as u64) * SECTOR_SIZE < end);
-                        if let Some(&e) = before_end.checked_sub(1).map(|i| &allocated[i]) {
-                            if (e as u64) * SECTOR_SIZE + block_total > start {
-                                return Err(Error::Corrupt(
-                                    "parent locator payload overlaps a data block",
-                                ));
-                            }
+                        if on_a_block {
+                            return Err(Error::Corrupt(
+                                "parent locator payload overlaps a data block",
+                            ));
                         }
                     }
                 }
@@ -583,10 +554,10 @@ impl VhdReader {
         let virtual_size_bytes = size_with_exact_geometry(virtual_size_bytes);
         let entries = u32::try_from(virtual_size_bytes.div_ceil(u64::from(block_size)))
             .map_err(|_| Error::Corrupt("create_dynamic: more blocks than a BAT can index"))?;
-        // THE BAT IS HELD WHOLE IN MEMORY by every reader of the image,
-        // this one included (`bat`), so its size is bounded here, before
-        // a file exists, rather than by an allocation failing at open. A
-        // 1 TiB disk in 512-byte blocks would be an 8 GiB table.
+        // EVERY OPEN OF THE IMAGE WALKS THE WHOLE BAT, this one included,
+        // and other tools hold it in memory, so its size is bounded here,
+        // before a file exists. A 1 TiB disk in 512-byte blocks would be
+        // an 8 GiB table.
         if entries > MAX_CREATE_BAT_ENTRIES {
             return Err(Error::Corrupt(
                 "create_dynamic: the block table would exceed 64 MiB; use a larger block size",
@@ -884,16 +855,13 @@ impl VhdReader {
             let bytes_remaining_in_block = block_size - in_block;
             let chunk_len = std::cmp::min(bytes_remaining_in_block, end - cursor) as usize;
 
-            let bat_entry = {
-                let bat_guard = self.bat.lock().unwrap();
-                let bat = bat_guard
-                    .as_ref()
-                    .ok_or(Error::Corrupt("sparse read but no BAT"))?;
-                if block_idx >= bat.len() {
-                    return Err(Error::Corrupt("block_idx past BAT"));
-                }
-                bat[block_idx]
-            };
+            let bat_entry = self
+                .bat
+                .lock()
+                .unwrap()
+                .as_mut()
+                .ok_or(Error::Corrupt("sparse read but no BAT"))?
+                .entry(&*self.dev, block_idx)?;
 
             if bat_entry == BAT_UNALLOCATED {
                 // No block on disk — defer entirely.
@@ -1055,13 +1023,10 @@ impl VhdReader {
             // it across device I/O — is exactly the gap the first of
             // those needs.
             let mut bat_guard = self.bat.lock().unwrap();
-            let bat = bat_guard
-                .as_ref()
-                .ok_or(Error::Corrupt("sparse write but no BAT"))?;
-            if block_idx >= bat.len() {
-                return Err(Error::Corrupt("block_idx past BAT"));
-            }
-            let bat_entry = bat[block_idx];
+            let bat_entry = bat_guard
+                .as_mut()
+                .ok_or(Error::Corrupt("sparse write but no BAT"))?
+                .entry(&*self.dev, block_idx)?;
 
             let block_host_off = if bat_entry == BAT_UNALLOCATED {
                 self.allocate_block_locked(&mut bat_guard, block_idx)?
@@ -1145,7 +1110,7 @@ impl VhdReader {
     /// block that was never published.
     fn allocate_block_locked(
         &self,
-        bat_guard: &mut std::sync::MutexGuard<'_, Option<Vec<u32>>>,
+        bat_guard: &mut std::sync::MutexGuard<'_, Option<Bat>>,
         block_idx: usize,
     ) -> Result<u64> {
         let dyn_hdr = self
@@ -1262,21 +1227,20 @@ impl VhdReader {
             *tail = Some(new_block_off + block_total);
         }
 
-        // Step 2: publish the new block in the on-disk BAT.
-        let bat_entry_off = dyn_hdr.table_offset + (block_idx as u64) * 4;
-        self.dev_write(bat_entry_off, &bat_value.to_be_bytes())?;
-        self.dev_flush()?;
-
-        // Durable: mirror the entry into the cached BAT through the
-        // caller's guard. Reached only on success, so a failed step 2
-        // leaves the cached BAT saying "unallocated" — which is the
-        // safe direction, since the next write to this block allocates
-        // afresh at the already-advanced tail and overwrites the entry
-        // rather than sharing a range with it.
-        let bat = bat_guard
+        // Step 2: publish the new block in the on-disk BAT. The cached
+        // entry changes, through the caller's guard, only once the write
+        // and its flush have succeeded, so a failed step 2 leaves this
+        // reader saying "unallocated" — which is the safe direction, since
+        // the next write to this block allocates afresh at the
+        // already-advanced tail and overwrites the entry rather than
+        // sharing a range with it.
+        bat_guard
             .as_mut()
-            .ok_or(Error::Corrupt("allocate but no BAT"))?;
-        bat[block_idx] = bat_value;
+            .ok_or(Error::Corrupt("allocate but no BAT"))?
+            .publish(&*self.dev, block_idx, bat_value, |at, bytes| {
+                self.dev_write(at, bytes)?;
+                self.dev_flush()
+            })?;
 
         // No step 3: the footer already sits at the new tail, written
         // before the zeroing above.
@@ -1631,7 +1595,7 @@ fn vhd_to_fs_core_error(e: Error) -> fs_core::Error {
     }
 }
 
-fn fs_core_to_vhd_error(e: fs_core::Error) -> Error {
+pub(crate) fn fs_core_to_vhd_error(e: fs_core::Error) -> Error {
     match e {
         fs_core::Error::Io(io) => Error::Io(io),
         fs_core::Error::ShortRead { offset, want, got } => Error::Io(std::io::Error::new(
