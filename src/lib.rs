@@ -18,6 +18,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod bat;
 pub mod capi;
 pub mod dynamic;
 pub mod error;
