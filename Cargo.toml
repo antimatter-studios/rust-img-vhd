@@ -51,7 +51,7 @@ licenses = ["LICENSE"]
 # family's other tools -- dispatch, --version, doctor, the output contract,
 # man pages and completions -- is rust-fs-core's `cli` feature, turned on only
 # here, so the static library gains nothing. clap is MIT/Apache-2.0.
-cli = ["dep:clap", "rust-fs-core/cli"]
+cli = ["dep:clap", "dep:tempfile", "rust-fs-core/cli"]
 # Enables the qemu-img cross-validation test binary. Off by default so
 # `cargo test` does not require qemu-img on PATH. CI installs qemu-utils
 # and runs `cargo test --features qemu-validation --test qemu_validation`
@@ -60,6 +60,8 @@ cli = ["dep:clap", "rust-fs-core/cli"]
 qemu-validation = []
 
 [dependencies]
+# Private, automatically cleaned staging for pipe input to the CLI.
+tempfile = { version = "3", optional = true }
 # Block-device trait surface — `Qcow2Reader`-style integration.
 #
 # 0.2.12 is the first release with `BlockDevice::set_len`/`can_grow`, and an

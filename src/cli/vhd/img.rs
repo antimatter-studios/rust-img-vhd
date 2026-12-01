@@ -503,14 +503,13 @@ fn read(
 /// The default dynamic block size, the one Hyper-V and qemu-img use.
 const DEFAULT_BLOCK_SIZE: u64 = 2 * 1024 * 1024;
 
-/// What `write` reads its bytes from.
-enum Input {
-    /// A regular file redirected onto stdin: its length is known before a
-    /// byte is read, so the bounds are checked first and it is streamed.
-    File(std::fs::File, u64),
-    /// A pipe or a terminal: read whole, at most one byte more than fits,
-    /// so input that does not fit is refused before anything is written.
-    Buffered(Vec<u8>),
+/// Stage nonseekable input before writing to the destination. An
+/// oversized pipe or a read error must leave the image untouched.
+fn spool_input(input: impl Read, room: u64) -> std::io::Result<(std::fs::File, u64)> {
+    let mut spool = tempfile::tempfile()?;
+    let count = std::io::copy(&mut input.take(room.saturating_add(1)), &mut spool)?;
+    spool.rewind()?;
+    Ok((spool, count))
 }
 
 /// Stdin as a regular file, when it is one.
@@ -577,7 +576,7 @@ fn write(image: &Path, offset: u64) -> Result<Outcome, CliError> {
         ))
     };
     let stdin_error = |e: std::io::Error| CliError::failed(format!("read stdin: {e}"));
-    let input = match stdin_file() {
+    let (input, length) = match stdin_file() {
         Some(mut file) => {
             if is_same_file(&file, image) {
                 return Err(CliError::failed(format!(
@@ -591,50 +590,35 @@ fn write(image: &Path, offset: u64) -> Result<Outcome, CliError> {
             if n > room {
                 return Err(too_long(n));
             }
-            Input::File(file, n)
+            (file, n)
         }
         None => {
-            let mut data = Vec::new();
-            std::io::stdin()
-                .lock()
-                .take(room.saturating_add(1))
-                .read_to_end(&mut data)
-                .map_err(stdin_error)?;
-            if data.len() as u64 > room {
+            let (spool, length) = spool_input(std::io::stdin().lock(), room)
+                .map_err(|e| CliError::failed(format!("stage stdin: {e}")))?;
+            if length > room {
                 return Err(CliError::failed(format!(
                     "stdin holds more than the {room} bytes from {offset} to the end of the \
                      {size}-byte virtual disk"
                 )));
             }
-            Input::Buffered(data)
+            (spool, length)
         }
     };
-    let written = match input {
-        Input::Buffered(data) => {
-            for (i, chunk) in data.chunks(CHUNK).enumerate() {
-                r.write_at(offset + (i * CHUNK) as u64, chunk)
-                    .map_err(|e| vhd_error(image, e))?;
-            }
-            data.len() as u64
+    // Stream at most the length just checked, even if a redirected
+    // regular file grows while the command is reading it.
+    let mut input = input.take(length);
+    let mut buf = vec![0u8; CHUNK];
+    let mut at = offset;
+    loop {
+        let got = input.read(&mut buf).map_err(stdin_error)?;
+        if got == 0 {
+            break;
         }
-        Input::File(file, n) => {
-            // No further than the length just checked, whatever the file
-            // does while it is read.
-            let mut file = file.take(n);
-            let mut buf = vec![0u8; CHUNK];
-            let mut at = offset;
-            loop {
-                let got = file.read(&mut buf).map_err(stdin_error)?;
-                if got == 0 {
-                    break;
-                }
-                r.write_at(at, &buf[..got])
-                    .map_err(|e| vhd_error(image, e))?;
-                at += got as u64;
-            }
-            at - offset
-        }
-    };
+        r.write_at(at, &buf[..got])
+            .map_err(|e| vhd_error(image, e))?;
+        at += got as u64;
+    }
+    let written = at - offset;
     r.flush_writes().map_err(|e| vhd_error(image, e))?;
     let report = Json::object([
         ("offset", Json::from(offset)),
@@ -708,6 +692,38 @@ fn create(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pipe_staging_reads_in_chunks_and_stops_one_byte_past_capacity() {
+        struct CountReads {
+            remaining: u64,
+            largest_request: usize,
+        }
+
+        impl std::io::Read for CountReads {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.largest_request = self.largest_request.max(buf.len());
+                let count = self.remaining.min(buf.len() as u64) as usize;
+                self.remaining -= count as u64;
+                buf[..count].fill(0x5a);
+                Ok(count)
+            }
+        }
+
+        let room = 8 * super::CHUNK as u64;
+        let mut reader = CountReads {
+            remaining: room + 9,
+            largest_request: 0,
+        };
+        let (mut staged, length) = super::spool_input(&mut reader, room).unwrap();
+        assert_eq!(length, room + 1);
+        assert_eq!(reader.remaining, 8);
+        assert!(reader.largest_request <= super::CHUNK);
+        assert_eq!(staged.metadata().unwrap().len(), length);
+        let mut first = [0; 1];
+        std::io::Read::read_exact(&mut staged, &mut first).unwrap();
+        assert_eq!(first, [0x5a]);
+    }
+
     use super::*;
 
     #[test]
