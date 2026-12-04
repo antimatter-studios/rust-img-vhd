@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
@@ -34,6 +35,7 @@ jobs:
   # qemu-img validation run only when the answer is true, and ci-ok accepts
   # their skip when, and only when, it is false.
   changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: changes (does this need the full pipeline?)
     runs-on: ubuntu-latest
     # quick or full, and the test matrix's runners, from scripts/ci-plan.sh.
@@ -422,6 +424,7 @@ jobs:
           retention-days: 7
 
   fmt:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: fmt
     runs-on: ubuntu-latest
     steps:
@@ -470,7 +473,7 @@ jobs:
         # only when the plan was quick or the change was documentation alone.
         env:
           CI_GATE_NON_GATING: test-release qemu-validation cli standalone
-        run: bash ../rust-fs-core/scripts/ci-gate.sh
+        run: bash scripts/check-ready-ci-gate.sh
       - name: the agent guide carries the shared block
         working-directory: rust-img-vhd
         # AGENTS.md embeds agent-core, byte-identical with every sibling. This
@@ -647,6 +650,7 @@ jobs:
   # succeeded would be skipped itself — and a skipped required check
   # never reports at all.
   semver:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     # `chore check:semver`, spelled out because CI here does not install chore: this tree's public API against the newest
     # version on crates.io, refusing a break the version in Cargo.toml does
     # not declare. Why, and what it cannot see, is at the top of
@@ -687,7 +691,7 @@ jobs:
   ci-ok:
     name: ci-ok
     needs: [changes, test, test-release, qemu-validation, fmt, cli, semver, standalone]
-    if: always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

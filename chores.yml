@@ -365,4 +365,4 @@ tasks:
     # floor the gate itself enforces -- so the suite could satisfy its floor
     # partly by checking its own CI config.
     cmds:
-      - bash ../rust-fs-core/scripts/ci-gate.sh
+      - bash scripts/check-ready-ci-gate.sh
