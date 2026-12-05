@@ -8,7 +8,7 @@
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 
-mod common;
+use crate::common;
 use common::{tmp_path_with, TempPath};
 use img_vhd::{Error, VhdReader};
 

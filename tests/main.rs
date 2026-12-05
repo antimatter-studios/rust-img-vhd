@@ -1,0 +1,17 @@
+//! Integration suites share one test program (rust-fs-core#544). The
+//! targets that still build on their own are listed in Cargo.toml, each
+//! with its reason.
+
+mod common;
+
+mod changelog;
+mod ci_profile;
+#[cfg(feature = "cli")]
+mod cli_write;
+mod corruption;
+mod every_test_file_is_built;
+mod feature_gated_targets;
+mod reference_geometry;
+mod release_attestation;
+mod salvage;
+mod synthetic;

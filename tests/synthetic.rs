@@ -13,14 +13,14 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 
+use crate::common;
+use common::{
+    cwd_path_with, first_difference, read_region, read_tail, snapshot, tmp_path_with, TempPath,
+};
 use img_vhd::dynamic::{
     compute_checksum as dyn_cs, BAT_UNALLOCATED, DYN_HEADER_COOKIE, DYN_HEADER_SIZE,
 };
 use img_vhd::footer::{compute_checksum as footer_cs, FOOTER_COOKIE, FOOTER_SIZE};
-mod common;
-use common::{
-    cwd_path_with, first_difference, read_region, read_tail, snapshot, tmp_path_with, TempPath,
-};
 use img_vhd::{DiskType, VhdReader};
 
 fn tmp_path(name: &str) -> TempPath {

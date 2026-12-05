@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-mod common;
+use crate::common;
 use common::{first_difference, snapshot};
 
 const TOOL: &str = env!("CARGO_BIN_EXE_rust-img-vhd");

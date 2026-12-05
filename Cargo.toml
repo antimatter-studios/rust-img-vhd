@@ -2,6 +2,9 @@
 name = "rust-img-vhd"
 version = "0.6.1"
 edition = "2021"
+# Every tests/*.rs is named below: one combined program, tests/main.rs,
+# plus the few that need a process of their own (rust-fs-core#544).
+autotests = false
 license = "MIT"
 description = "Pure-Rust VHD (Microsoft Virtual Hard Disk) reader. Fixed, dynamic, and differencing variants. Exposes a Rust API and a C ABI suitable for FFI from C/C++/Go/Swift."
 repository = "https://github.com/antimatter-studios/rust-img-vhd"
@@ -152,18 +155,33 @@ name = "qemu_validation"
 path = "tests/qemu_validation.rs"
 required-features = ["qemu-validation"]
 
-# The command-line tool's own write refusals, run against the built binary.
-# It needs the `rust-img-vhd` target, which needs `cli`; the debug and
-# release tiers pass `--features cli`, so they build and run it.
+# The integration suites, as one program. tests/cli_write.rs is a module
+# here behind `#[cfg(feature = "cli")]`: it runs the built binary, which
+# only a `cli` build has.
 [[test]]
-name = "cli_write"
-path = "tests/cli_write.rs"
-required-features = ["cli"]
+name = "main"
+path = "tests/main.rs"
+
+# Its counting global allocator sees every allocation in its process.
+[[test]]
+name = "bounded_bat"
+path = "tests/bounded_bat.rs"
+
+# The replay installs a process-wide panic hook and exits on a hung decoder.
+[[test]]
+name = "fuzz_decoders"
+path = "tests/fuzz_decoders.rs"
+
+# The static-library task invokes this contract check on its own.
+[[test]]
+name = "header_names_the_built_library"
+path = "tests/header_names_the_built_library.rs"
 
 # TEMPORARY: remove when rust-fs-core 0.5.2 is published.
 [patch.crates-io]
 rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", rev = "b81193d2ea2691f18f01ddec697466332493d03f" }
 
-# Keep test assertions and overflow checks, without per-executable debug info.
+# Keep test assertions and overflow checks, with line tables only, as
+# rust-fs-core does.
 [profile.test]
-debug = false
+debug = "line-tables-only"
