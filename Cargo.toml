@@ -90,7 +90,7 @@ tempfile = { version = "3", optional = true }
 # `[patch.crates-io]` in an uncommitted .cargo/config.toml; see AGENTS.md.
 # 0.5 is the first with the `layers` feature: the salvage traits and their
 # conformance set, which src/salvage.rs implements.
-rust-fs-core = { version = "0.5.1", features = ["layers"] }
+rust-fs-core = { version = "0.5.2", features = ["layers"] }
 # Salvage evidence is plain serializable data, as core's trait requires.
 # MIT/Apache-2.0.
 serde = { version = "1", features = ["derive"] }
@@ -121,7 +121,7 @@ toml = "1.1.5"
 # memory, and 0.5.2 is the first release with it. The salvage conformance
 # set's SourceDriver, which reads its images from those files, ships in the
 # same release. A consumer of this crate never sees the feature.
-rust-fs-core = { version = "0.5.1", features = ["layers", "test-support"] }
+rust-fs-core = { version = "0.5.2", features = ["layers", "test-support"] }
 
 [profile.release]
 lto = true
@@ -176,10 +176,6 @@ path = "tests/fuzz_decoders.rs"
 [[test]]
 name = "header_names_the_built_library"
 path = "tests/header_names_the_built_library.rs"
-
-# TEMPORARY: remove when rust-fs-core 0.5.2 is published.
-[patch.crates-io]
-rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", rev = "b81193d2ea2691f18f01ddec697466332493d03f" }
 
 # Keep test assertions and overflow checks, without per-executable debug info.
 [profile.test]

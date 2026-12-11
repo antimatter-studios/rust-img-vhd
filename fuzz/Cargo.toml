@@ -20,7 +20,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 rust-img-vhd = { path = ".." }
-rust-fs-core = { version = "0.5.1" }
+rust-fs-core = { version = "0.5.2" }
 
 [[bin]]
 name = "image"
@@ -42,7 +42,3 @@ path = "fuzz_targets/dynamic_header.rs"
 test = false
 doc = false
 bench = false
-
-# TEMPORARY: remove when rust-fs-core 0.5.2 is published.
-[patch.crates-io]
-rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", rev = "b81193d2ea2691f18f01ddec697466332493d03f" }

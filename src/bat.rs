@@ -364,14 +364,51 @@ fn put(page: &mut [u8], index: usize, value: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fs_core::test_support::FileVolume;
+    use fs_core::test_support::{FileVolume, ImageDevice};
+    use fs_core::{BlockDevice, FileDevice};
+    use std::sync::Arc;
+
+    /// A test's disk image: a sparse file beside the test executable (a
+    /// disk-backed directory, never tmpfs), removed when the last handle on it
+    /// closes. rust-fs-core's `FileVolume` owns the file; this keeps the one
+    /// writer the fixtures write through.
+    struct Scratch {
+        volume: FileVolume,
+        writer: ImageDevice,
+    }
+
+    impl Scratch {
+        /// A zero-filled image of `len` bytes.
+        fn new(len: u64) -> Self {
+            let root = std::env::current_exe()
+                .expect("locate the test executable")
+                .parent()
+                .expect("the test executable has a parent directory")
+                .to_owned();
+            let volume = FileVolume::new_sparse(&root, len).expect("create the test image");
+            let writer = volume.open_device().expect("open the test image to write");
+            Self { volume, writer }
+        }
+
+        /// Writes `bytes` at `offset`.
+        fn write(&self, offset: u64, bytes: &[u8]) {
+            self.writer
+                .write_at(offset, bytes)
+                .expect("write the test image");
+        }
+
+        /// The image, read through a handle of its own.
+        fn read_only(&self) -> Arc<FileDevice> {
+            Arc::new(FileDevice::open(self.volume.path()).expect("open the test image to read"))
+        }
+    }
 
     const TABLE: u64 = 4096;
 
     /// A volume holding only a table, and the rules for 8-sector blocks in
     /// a data area long enough for every entry the tests write.
-    fn table(entries: &[u32]) -> (FileVolume, Rules) {
-        let image = FileVolume::new("vhd-bat", TABLE + (entries.len() * 4) as u64);
+    fn table(entries: &[u32]) -> (Scratch, Rules) {
+        let image = Scratch::new(TABLE + (entries.len() * 4) as u64);
         let bytes: Vec<u8> = entries.iter().flat_map(|e| e.to_be_bytes()).collect();
         image.write(TABLE, &bytes);
         let rules = Rules {
@@ -384,8 +421,8 @@ mod tests {
     }
 
     /// A volume holding a table of `entries` unallocated entries.
-    fn unallocated(tag: &str, entries: usize) -> FileVolume {
-        let image = FileVolume::new(tag, TABLE + (entries * 4) as u64);
+    fn unallocated(entries: usize) -> Scratch {
+        let image = Scratch::new(TABLE + (entries * 4) as u64);
         let chunk = [0xFFu8; 4096];
         for at in (0..entries * 4).step_by(chunk.len()) {
             let n = chunk.len().min(entries * 4 - at);
@@ -449,7 +486,7 @@ mod tests {
     #[test]
     fn a_page_that_changed_after_open_is_refused() {
         let entries = (CACHE_PAGES + 2) * PAGE_ENTRIES + 3;
-        let image = unallocated("vhd-bat-changed", entries);
+        let image = unallocated(entries);
         let rules = table(&[]).1;
         let dev = image.read_only();
         let (mut bat, _) = Bat::open(&*dev, TABLE, entries, &rules).unwrap();
@@ -473,7 +510,7 @@ mod tests {
     #[test]
     fn a_failed_write_stays_unallocated_across_an_eviction() {
         let entries = (CACHE_PAGES + 1) * PAGE_ENTRIES;
-        let image = unallocated("vhd-bat-failed", entries);
+        let image = unallocated(entries);
         let rules = table(&[]).1;
         let dev = image.read_only();
         let (mut bat, _) = Bat::open(&*dev, TABLE, entries, &rules).unwrap();
