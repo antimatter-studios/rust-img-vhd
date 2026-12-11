@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 
+use crate::common::Scratch;
 use fs_core::layers::conformance::salvage::{
     run_sources, DamagedSource, Evidence, Overlay, SourceDriver,
 };
 use fs_core::layers::{DamageKind, Extent, SalvageError};
-use fs_core::test_support::FileVolume;
 use fs_core::{BlockRead, ReadOnlyDevice};
 use img_vhd::salvage::VhdSalvage;
 use img_vhd::VhdReader;
@@ -59,7 +59,7 @@ fn entry(index: usize, sector: u32) -> (u64, [u8; 4]) {
     ((BAT + index * 4) as u64, sector.to_be_bytes())
 }
 
-fn set_entry(image: &FileVolume, index: usize, sector: u32) {
+fn set_entry(image: &Scratch, index: usize, sector: u32) {
     let (at, bytes) = entry(index, sector);
     image.write(at, &bytes);
 }
@@ -71,8 +71,8 @@ fn pattern(block: usize, at: usize) -> u8 {
 }
 
 /// The healthy image, in a file, written a structure at a time.
-fn healthy() -> FileVolume {
-    let image = FileVolume::new("vhd-salvage", SIZE as u64);
+fn healthy() -> Scratch {
+    let image = Scratch::new(SIZE as u64);
     let f = footer(3, 512, VIRTUAL as u64);
     image.write(0, &f);
     image.write(TAIL as u64, &f);
@@ -104,7 +104,7 @@ fn healthy() -> FileVolume {
 }
 
 /// The healthy image's byte at `at`, flipped: damage to plant.
-fn flipped(image: &FileVolume, at: usize) -> [u8; 1] {
+fn flipped(image: &Scratch, at: usize) -> [u8; 1] {
     [image.read(at as u64, 1)[0] ^ 1]
 }
 
@@ -119,7 +119,7 @@ fn guest(at: usize) -> u8 {
 
 /// The healthy image, for the conformance set to read and damage.
 struct Vhd {
-    healthy: FileVolume,
+    healthy: Scratch,
 }
 
 impl SourceDriver for Vhd {
@@ -198,7 +198,7 @@ fn the_salvage_adapter_conforms() {
 
 /// The rebuilt virtual disk of `image`, with its unknown ranges, after
 /// checking that every other byte is the healthy disk's.
-fn rebuilt(image: &FileVolume) -> Vec<Extent> {
+fn rebuilt(image: &Scratch) -> Vec<Extent> {
     let source = image.read_only();
     let disk = VhdSalvage::new(&source)
         .virtual_disk(&source)
@@ -271,7 +271,7 @@ fn a_truncated_image_keeps_the_sectors_it_still_holds() {
     // Cut after the first two sectors of block 2's data. Block 2's third
     // sector, which its bitmap marks present, is gone.
     const CUT: usize = BLOCK_2 + 512 + 1024;
-    let image = FileVolume::new("vhd-salvage-cut", CUT as u64);
+    let image = Scratch::new(CUT as u64);
     image.write(0, &healthy().read(0, CUT));
     assert_eq!(
         rebuilt(&image),
@@ -282,7 +282,7 @@ fn a_truncated_image_keeps_the_sectors_it_still_holds() {
 #[test]
 fn a_fixed_image_cut_short_is_unknown_past_the_cut() {
     let data: Vec<u8> = (0..1024).map(|at| pattern(0, at)).collect();
-    let image = FileVolume::new("vhd-salvage-fixed", 1024 + 512);
+    let image = Scratch::new(1024 + 512);
     image.write(0, &data);
     image.write(1024, &footer(2, u64::MAX, 2048));
     let source = image.read_only();
@@ -296,7 +296,7 @@ fn a_fixed_image_cut_short_is_unknown_past_the_cut() {
 
 #[test]
 fn a_source_with_no_layout_refuses_to_rebuild() {
-    let image = FileVolume::new("vhd-salvage-blank", 4096);
+    let image = Scratch::new(4096);
     let source = image.read_only();
     assert!(matches!(
         VhdSalvage::new(&source).virtual_disk(&source),

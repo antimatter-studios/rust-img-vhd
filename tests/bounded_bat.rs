@@ -7,7 +7,7 @@
 
 mod common;
 
-use fs_core::test_support::FileVolume;
+use common::Scratch;
 use fs_core::{BlockDevice, BlockRead, FileDevice};
 use img_vhd::VhdReader;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -117,7 +117,7 @@ fn a_large_table_is_opened_and_read_in_bounded_memory() {
     // its bitmap sector and its data sector.
     let first = (TABLE + entries * 4).div_ceil(512);
     let end = (first + entries * 2) * 512;
-    let full = FileVolume::new("vhd-bounded-full", end + 512);
+    let full = Scratch::new(end + 512);
     let header = common::read_region(&path, 512, 1024);
     full.write(0, &footer);
     full.write(512, &header);

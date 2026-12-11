@@ -20,6 +20,10 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fs_core::test_support::{FileVolume, ImageDevice};
+use fs_core::{BlockDevice, BlockRead, FileDevice};
 
 /// How much of an image a comparison or a generated file holds at once.
 pub const CHUNK: usize = 1 << 20;
@@ -200,4 +204,49 @@ fn unique_path_in(mut p: PathBuf, prefix: &str, name: &str, ext: &str) -> TempPa
     let n = N.fetch_add(1, Ordering::Relaxed);
     p.push(format!("{prefix}_{}_{n}_{name}.{ext}", std::process::id()));
     TempPath(p)
+}
+
+/// A test's disk image: a sparse file beside the test executable (a
+/// disk-backed directory, never tmpfs), removed when the last handle on it
+/// closes. rust-fs-core's `FileVolume` owns the file; this keeps the one
+/// writer the fixtures write through.
+pub struct Scratch {
+    volume: FileVolume,
+    writer: ImageDevice,
+}
+
+impl Scratch {
+    /// A zero-filled image of `len` bytes.
+    pub fn new(len: u64) -> Self {
+        let root = std::env::current_exe()
+            .expect("locate the test executable")
+            .parent()
+            .expect("the test executable has a parent directory")
+            .to_owned();
+        let volume = FileVolume::new_sparse(&root, len).expect("create the test image");
+        let writer = volume.open_device().expect("open the test image to write");
+        Self { volume, writer }
+    }
+
+    /// Writes `bytes` at `offset`.
+    pub fn write(&self, offset: u64, bytes: &[u8]) {
+        self.writer
+            .write_at(offset, bytes)
+            .expect("write the test image");
+    }
+
+    /// The `len` bytes at `offset`: a structure to inspect, never a whole
+    /// image.
+    pub fn read(&self, offset: u64, len: usize) -> Vec<u8> {
+        let mut bytes = vec![0; len];
+        self.writer
+            .read_at(offset, &mut bytes)
+            .expect("read the test image");
+        bytes
+    }
+
+    /// The image, read through a handle of its own.
+    pub fn read_only(&self) -> Arc<FileDevice> {
+        Arc::new(FileDevice::open(self.volume.path()).expect("open the test image to read"))
+    }
 }
