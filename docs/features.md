@@ -35,6 +35,8 @@ States:
 | A BAT entry pointing into the metadata | Refused | 0.4.0 | | `qemu_validation.rs` |
 | CHS geometry, checked against the reference tool's | Supported | 0.3.3 | | `reference_geometry.rs`, `qemu_validation.rs` |
 | Fuzzed footer, dynamic-header and BAT parsers | Supported | 0.4.0 (#93) | | `fuzz_decoders.rs` |
+| Salvage of a damaged image: footer copies, dynamic header and BAT, with a rebuilt virtual disk that marks unknown ranges | Supported | 0.7.0 (#160) | rust-fs-core#526 | `salvage.rs` |
+| A large block table, opened and looked up in bounded memory | Supported | 0.7.0 (#165) | | `bounded_bat.rs` |
 
 ## Writing
 
