@@ -10,6 +10,28 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-12
+
+### Added
+
+- `img_vhd::salvage::VhdSalvage` reads a damaged VHD through rust-fs-core's salvage verbs: it uses either footer copy, the dynamic header on its own and every readable BAT entry, and reports the damage it finds.
+- `VhdSalvage::virtual_disk` rebuilds the virtual disk as a read-only block source. Ranges whose contents cannot be known are listed and fail to read, so they are never mistaken for zeros.
+
+### Changed
+
+- Builds against the published rust-fs-core 0.5.2 from crates.io instead of a git revision of it.
+- **Pull requests run a quick CI profile and the merge queue runs the full
+  pipeline.** A pull request runs unit tests on one runner, clippy, fmt,
+  docs, the script guards and semver; the merge queue, pushes to main,
+  manual dispatches and any other event run every leg as before, and ci-ok
+  refuses a missing plan, a missing job and any unexpected skip (#155).
+
+### Fixed
+
+- Opening a dynamic or differencing image no longer holds its whole block table in memory, which took twice the table's size: a 2 TiB disk in 128 KiB blocks, with a 64 MiB table, now opens in under 16 MiB instead of 130 to 195 MiB. The table is checked a mebibyte at a time and looked up through a cache of at most 4 MiB, and the same images are refused for the same reasons.
+- A block table that changes underneath an open image is now refused: a part of it read again must be the part that was checked when the image was opened.
+- Piped writes are staged in a private temporary file before image writes begin. The command still refuses oversized input before it writes, and it streams the validated payload in fixed-size chunks. The staging volume needs free space for the pipe data.
+
 ## [0.6.1] — 2026-10-11
 
 ### Added
@@ -386,7 +408,8 @@ pull request; a release gathers them into a section here.
 
 - `am-fs-core` dependency moves to 0.2.
 
-[Unreleased]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.5.1...v0.5.2
