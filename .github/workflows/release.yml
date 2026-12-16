@@ -25,10 +25,10 @@ jobs:
       # it grows the image (#99); the tooling pin needed at least v0.2.13,
       # where a failing tier stopped reading its log aloud and which carries
       # ../rust-fs-core/scripts/output-budget.sh (rust-fs-core#153 — not committed here).
-      # The dependency is on v0.2.14 now, so one checkout satisfies both.
-      - name: clone rust-fs-core sibling (path dep, and the output-budget wrapper)
+      # Match the tooling checkout to the registry dependency.
+      - name: clone rust-fs-core sibling for shared tooling
         shell: bash
-        run: git clone --branch v0.5.2 https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core && git -C ../rust-fs-core checkout 8363514b6564b271cd72a6c845c91e2e62f7e6d4
+        run: git clone --branch v0.7.1 https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core && git -C ../rust-fs-core checkout 194332d50feb9b2ae540457b46c7a7d0cd8065ae
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -61,7 +61,7 @@ jobs:
 
       - name: clone rust-fs-core sibling
         shell: bash
-        run: git clone --branch v0.5.2 https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core && git -C ../rust-fs-core checkout 8363514b6564b271cd72a6c845c91e2e62f7e6d4
+        run: git clone --branch v0.7.1 https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core && git -C ../rust-fs-core checkout 194332d50feb9b2ae540457b46c7a7d0cd8065ae
 
       - name: install qemu-utils
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-utils
@@ -91,9 +91,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: clone rust-fs-core sibling (path dep)
+      - name: clone rust-fs-core sibling
         shell: bash
-        run: git clone --branch v0.5.2 https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core && git -C ../rust-fs-core checkout 8363514b6564b271cd72a6c845c91e2e62f7e6d4
+        run: git clone --branch v0.7.1 https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core && git -C ../rust-fs-core checkout 194332d50feb9b2ae540457b46c7a7d0cd8065ae
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
           toolchain: 1.95.0
@@ -229,7 +229,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@8363514b6564b271cd72a6c845c91e2e62f7e6d4 # v0.5.2
+    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@194332d50feb9b2ae540457b46c7a7d0cd8065ae # v0.7.1
     with:
-      core-ref: v0.5.2
+      core-ref: v0.7.1
       toolchain: 1.95.0
