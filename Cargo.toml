@@ -1,6 +1,6 @@
 [package]
 name = "rust-img-vhd"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 # Every tests/*.rs is named below: one combined program, tests/main.rs,
 # plus the few that need a process of their own (rust-fs-core#544).
