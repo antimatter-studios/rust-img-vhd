@@ -152,7 +152,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           core_h="$(dirname "$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "rust-fs-core") | .manifest_path')")/include/fs_core.h"
-          bash scripts/check-c-abi-symbols.sh target/debug/libimg_vhd.a include/img_vhd.h "$core_h"
+          bash ../rust-fs-core/scripts/check-c-abi-symbols.sh target/debug/libimg_vhd.a include/img_vhd.h "$core_h"
       - name: test
         # QUIET BY DEFAULT: the whole run goes to tmp/logs/debug.log and is
         # uploaded below; this step prints a verdict line and the
