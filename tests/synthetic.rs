@@ -777,6 +777,7 @@ fn open_rw_on_device_rejects_readonly_inner() {
 /// So the message has to name the cause the caller can act on: their own
 /// device is not writable. It used to say "opened RO, or write path not
 /// yet implemented for this subtype", pointing at the image instead.
+#[cfg(feature = "ffi")]
 #[test]
 fn vhd_open_rw_on_device_says_the_backing_device_is_not_writable() {
     use fs_core::ffi::{fs_core_last_error_message, FsCoreDevice};
