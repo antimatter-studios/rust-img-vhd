@@ -8,8 +8,8 @@
 //! Implements [`fs_core::BlockRead`] and [`fs_core::BlockDevice`] so a
 //! `VhdReader` can be handed directly to a partition probe, a
 //! filesystem driver, or any other consumer of those traits — and
-//! exposed as a generic [`fs_core::ffi::FsCoreDevice`] handle through
-//! the C ABI.
+//! exposed as a generic `fs_core::ffi::FsCoreDevice` handle through
+//! the C ABI the `ffi` feature builds.
 //!
 //! ## Backing storage
 //!

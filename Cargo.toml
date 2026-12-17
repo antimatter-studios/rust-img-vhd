@@ -61,6 +61,11 @@ cli = ["dep:clap", "dep:tempfile", "rust-fs-core/cli"]
 # in a dedicated job. qemu-img is invoked as a subprocess only — never
 # linked, never bundled into our release artifacts.
 qemu-validation = []
+# The C ABI: src/capi.rs and rust-fs-core's `ffi` module beneath it. Off by
+# default, so a Rust crate depending on this one never compiles a second
+# copy of core's `#[no_mangle]` symbols (rust-fs-core#639, #641; #176).
+# `chore staticlib` and the test tiers ask for it by name.
+ffi = ["rust-fs-core/ffi"]
 
 [dependencies]
 # Private, automatically cleaned staging for pipe input to the CLI.
@@ -90,8 +95,9 @@ tempfile = { version = "3", optional = true }
 # `[patch.crates-io]` in an uncommitted .cargo/config.toml; see AGENTS.md.
 # 0.5 is the first with the `layers` feature: the salvage traits and their
 # conformance set, which src/salvage.rs implements.
-# Core 0.7 makes the C ABI opt-in. The VHD C API uses its device handles.
-rust-fs-core = { version = "0.7.1", features = ["ffi", "layers"] }
+# Core 0.7 makes the C ABI opt-in, and so does this crate: `ffi` is not
+# listed here but turned on by this crate's own `ffi` feature (#176).
+rust-fs-core = { version = "0.7.1", features = ["layers"] }
 # Salvage evidence is plain serializable data, as core's trait requires.
 # MIT/Apache-2.0.
 serde = { version = "1", features = ["derive"] }
