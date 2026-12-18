@@ -192,7 +192,7 @@ tasks:
       - 'rustup target add {{.TRIPLE}}'
       - 'cargo build --release --target {{.TRIPLE}} --features ffi'
       # The C ABI is in the library that was BUILT, not only in the header (#176).
-      - 'bash scripts/check-c-abi-symbols.sh target/{{.TRIPLE}}/release/lib{{.LIBNAME}}.a include/{{.LIBNAME}}.h ../rust-fs-core/include/fs_core.h'
+      - 'bash ../rust-fs-core/scripts/check-c-abi-symbols.sh target/{{.TRIPLE}}/release/lib{{.LIBNAME}}.a include/{{.LIBNAME}}.h ../rust-fs-core/include/fs_core.h'
       - 'mkdir -p "{{.OUT}}/include"'
       - 'cp target/{{.TRIPLE}}/release/lib{{.LIBNAME}}.a "{{.OUT}}/lib{{.LIBNAME}}.a"'
       - 'cp include/{{.LIBNAME}}.h "{{.OUT}}/include/{{.LIBNAME}}.h"'
