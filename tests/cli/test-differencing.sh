@@ -14,6 +14,11 @@ cd "$SANDBOX" || exit 1
 MAKE_DIFFERENCING="$(dirname "$0")/make-differencing.py"
 [ -f "$MAKE_DIFFERENCING" ] || MAKE_DIFFERENCING="$REPO/tests/cli/make-differencing.py"
 
+# Record the qemu-io actually resolved at run time, never a pinned one.
+qemu_io_version="$(qemu-io --version | sed -n '1p')"
+echo "== qemu-io: $qemu_io_version"
+check "qemu-io reports a version" test -n "$qemu_io_version"
+
 MiB=1048576
 qemu-img create -q -f vpc parent.vhd 8M
 qemu-io -f vpc -c "write -P 0x11 0 $((6 * MiB))" parent.vhd >/dev/null
@@ -78,6 +83,30 @@ overlay want.raw $((6 * 512 + 16)) partial.bin
 img.vhd child.vhd write --offset $((5 * MiB + 100)) <partial.bin >w3.json
 jq_check "write reports the new block's partial sector" ".offset == $((5 * MiB + 100)) and .bytes == 16" w3.json
 overlay want.raw $((5 * MiB + 100)) partial.bin
+
+# qemu-io's vpc driver does not resolve a backing parent: it reads the
+# child's own marked sectors and treats unmarked ones as zeros. Read
+# only the sectors the child's bitmap marks, so qemu-io cross-validates
+# the child's bytes directly: the 0xee and 0xdd sectors make-differencing.py
+# marked, the full 0x7b sector written above, and both sectors the partial
+# writes marked, each with the parent's 0x11 filled around its 0x5c payload.
+qemu_io_read() {
+    local what="$1" pattern="$2" offset="$3" length="$4"
+    check "$what" qemu-io -f vpc -c "read -q -P $pattern $offset $length" child.vhd
+}
+qemu_io_read "qemu-io reads the child's marked 0xee sectors" 0xee 1024 1536
+qemu_io_read "qemu-io reads the child's marked 0xdd sector" 0xdd $((7 * MiB)) 512
+qemu_io_read "qemu-io reads the full 0x7b sector written over the parent" 0x7b 2560 512
+qemu_io_read "qemu-io reads the parent's 0x11 before the partial sector's payload" \
+    0x11 $((6 * 512)) 16
+qemu_io_read "qemu-io reads the partial sector's 0x5c payload" 0x5c $((6 * 512 + 16)) 16
+qemu_io_read "qemu-io reads the parent's 0x11 after the partial sector's payload" \
+    0x11 $((6 * 512 + 32)) 480
+qemu_io_read "qemu-io reads the parent's 0x11 before the new block's partial payload" \
+    0x11 $((5 * MiB)) 100
+qemu_io_read "qemu-io reads the new block's partial 0x5c payload" 0x5c $((5 * MiB + 100)) 16
+qemu_io_read "qemu-io reads the parent's 0x11 after the new block's partial payload" \
+    0x11 $((5 * MiB + 116)) 396
 
 img.vhd child.vhd info >after.json
 jq_check "writing kept it a differencing image" '.vhd.disk_type == "differencing"' after.json
