@@ -45,9 +45,8 @@ pub enum Error {
     ParentNotFound(String),
     /// A write, or a read-write open, that cannot be honoured. The payload
     /// names which of the causes it was, because they point at different
-    /// objects: the reader was opened read-only, the image's subtype has
-    /// no write path yet (differencing), or the caller's backing device is
-    /// not writable -- the only one of the three a caller can fix, and the
+    /// objects: the reader was opened read-only, or the caller's backing
+    /// device is not writable -- the only one a caller can fix, and the
     /// only one `open_rw_on_device` refuses at open time.
     ReadOnly(&'static str),
     /// Backing-device error not otherwise classified (e.g. a custom

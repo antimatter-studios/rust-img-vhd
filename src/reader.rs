@@ -111,8 +111,7 @@ impl VhdReader {
 
     /// Open `path` read-write. Whether [`BlockDevice::write_at`] actually
     /// succeeds further depends on the subtype — fixed and dynamic VHDs
-    /// have a write path; differencing returns [`Error::ReadOnly`] until
-    /// its write path lands.
+    /// have a write path, as differencing does now.
     pub fn open_rw<P: AsRef<Path>>(path: P) -> Result<Self> {
         let p = path.as_ref();
         let dev = FileDevice::open_rw(p).map_err(fs_core_to_vhd_error)?;
@@ -669,15 +668,16 @@ impl VhdReader {
         self.dev_read(offset, buf)
     }
 
-    /// True only when the underlying device was opened RW *and* the
-    /// subtype has a write path. Today: fixed and dynamic.
+    /// True only when the underlying device was opened RW. Fixed,
+    /// dynamic and differencing images all have a write path.
     pub fn writable(&self) -> bool {
-        self.writable && matches!(self.footer.disk_type, DiskType::Fixed | DiskType::Dynamic)
+        self.writable
     }
 
     /// Write exactly `buf.len()` bytes starting at virtual `offset`.
-    /// Supported on fixed and dynamic VHDs; differencing returns
-    /// [`Error::ReadOnly`].
+    /// Supported on fixed, dynamic and differencing VHDs. A differencing
+    /// child marks only the sectors written in its block bitmap, so every
+    /// other sector still reads through to its parent.
     ///
     /// Safe to call from several threads on one shared reader — which
     /// is not a courtesy, it is forced: this type is `Sync`, this
@@ -694,9 +694,6 @@ impl VhdReader {
     pub fn write_at(&self, offset: u64, buf: &[u8]) -> Result<()> {
         if !self.writable {
             return Err(Error::ReadOnly("reader was opened read-only"));
-        }
-        if !self.writable() {
-            return Err(Error::ReadOnly(NO_DIFFERENCING_WRITES));
         }
         let len = buf.len() as u64;
         if len == 0 {
@@ -721,8 +718,7 @@ impl VhdReader {
                 // rejects writes past virtual_size.
                 self.dev_write(offset, buf)
             }
-            DiskType::Dynamic => self.write_sparse(offset, buf),
-            DiskType::Differencing => Err(Error::ReadOnly(NO_DIFFERENCING_WRITES)),
+            DiskType::Dynamic | DiskType::Differencing => self.write_sparse(offset, buf),
         }
     }
 
@@ -1280,11 +1276,9 @@ impl VhdReader {
     ///
     /// The contents come from [`VhdReader::read_block_unallocated`],
     /// which is zeros for a dynamic image and the parent's bytes for a
-    /// differencing child. The differencing write path is refused today,
-    /// so only the first arm runs — but writing it this way is what
-    /// stops the second one arriving with the same hole, where it would
-    /// be worse: "defer to parent" would become "return stale leaf
-    /// bytes", which are plausible rather than obviously wrong.
+    /// differencing child. For a differencing child this keeps "defer to
+    /// parent" from becoming "return stale leaf bytes", which are
+    /// plausible rather than obviously wrong.
     fn define_partial_sectors(
         &self,
         block_host_off: u64,
@@ -1567,8 +1561,7 @@ impl fs_core::BlockRead for VhdReader {
 }
 
 /// Fixed and dynamic VHDs opened RW have a write path. Differencing
-/// inherits the trait default, which surfaces [`fs_core::Error::ReadOnly`]
-/// until its write path lands.
+/// delegates to [`VhdReader::write_at`] for every subtype.
 impl fs_core::BlockDevice for VhdReader {
     fn write_at(&self, offset: u64, buf: &[u8]) -> fs_core::Result<()> {
         VhdReader::write_at(self, offset, buf).map_err(vhd_to_fs_core_error)
@@ -1580,9 +1573,6 @@ impl fs_core::BlockDevice for VhdReader {
         self.writable()
     }
 }
-
-/// Why a differencing image refuses a write, until its write path lands.
-const NO_DIFFERENCING_WRITES: &str = "differencing images have no write path yet";
 
 fn vhd_to_fs_core_error(e: Error) -> fs_core::Error {
     match e {

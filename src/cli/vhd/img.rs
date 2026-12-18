@@ -95,15 +95,15 @@ fn command() -> Cmd {
         )
         .subcommand(
             Cmd::new("write")
-                .about("Write the bytes on stdin into the guest at an offset (fixed and dynamic images)")
+                .about("Write the bytes on stdin into the guest at an offset")
                 .arg(byte_count("offset", "Where to write, in the guest").required(true))
                 .after_help(
                     "Examples:\n  img.vhd disk.vhd write --offset 0 < mbr.bin\n  \
                      img.vhd src.vhd read | img.vhd dst.vhd write --offset 0\n  \
                      printf 'hello' | img.vhd disk.vhd write --offset 1M\n\n\
                      Input that would run past the end of the virtual disk is refused before \
-                     anything is written. A differencing image answers `not implemented` \
-                     (exit 3): the library has no write path for one yet.",
+                     anything is written. In a differencing image only the sectors written \
+                     are marked as the child's; the rest still read through to its parent.",
                 ),
         )
         .subcommand(

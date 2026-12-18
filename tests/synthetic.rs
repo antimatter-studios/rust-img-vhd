@@ -647,8 +647,8 @@ fn dynamic_opened_rw_is_writable() {
 }
 
 #[test]
-fn differencing_is_not_writable() {
-    let parent_path = tmp_path("diff_parent_nw");
+fn differencing_write_keeps_parent_bytes_it_does_not_overwrite() {
+    let parent_path = tmp_path("diff_parent_rw");
     let virt_size = 8u64 * 1024;
     let parent_data: Vec<u8> = vec![0xAB; virt_size as usize];
     let mut p = File::create(&parent_path).unwrap();
@@ -657,21 +657,40 @@ fn differencing_is_not_writable() {
     p.write_all(&parent_footer).unwrap();
     drop(p);
 
-    let child_path = tmp_path("diff_child_nw");
-    build_differencing_vhd(&child_path, &parent_path, 0xFF, 0x11);
+    let child_path = tmp_path("diff_child_rw");
+    // bitmap 0x11: sectors 3 and 7 are 0xCD, the rest fall through to
+    // the parent's 0xAB. Block 1 is unallocated so it stays the parent's.
+    build_differencing_vhd(&child_path, &parent_path, 0x11, 0xCD);
 
     let r = VhdReader::open_rw(&child_path).unwrap();
     assert_eq!(r.disk_type(), DiskType::Differencing);
-    assert!(!r.writable());
-    let buf = [0u8; 16];
-    let err = r.write_at(0, &buf).unwrap_err();
-    assert!(
-        matches!(
-            err,
-            img_vhd::Error::ReadOnly("differencing images have no write path yet")
-        ),
-        "got {err:?}"
-    );
+    assert!(r.writable());
+    assert!(<VhdReader as fs_core::BlockDevice>::is_writable(&r));
+
+    // A full sector over a clear bit inside an allocated block.
+    let full = vec![0x4Eu8; 512];
+    r.write_at(2 * 512, &full).unwrap();
+    // A partial sector over a clear bit: the bytes around it are the
+    // parent's 0xAB, not zero.
+    let partial = vec![0x5Au8; 16];
+    r.write_at(6 * 512 + 16, &partial).unwrap();
+    // A partial sector in an unallocated block: allocating it must not
+    // lose the parent's bytes around the write.
+    r.write_at(4096 + 100, &partial).unwrap();
+    r.flush_writes().unwrap();
+    drop(r);
+
+    let r = VhdReader::open(&child_path).unwrap();
+    assert_eq!(r.disk_type(), DiskType::Differencing);
+    let mut got = vec![0u8; virt_size as usize];
+    r.read_at(0, &mut got).unwrap();
+    let mut want = parent_data.clone();
+    want[3 * 512..4 * 512].fill(0xCD);
+    want[7 * 512..8 * 512].fill(0xCD);
+    want[2 * 512..3 * 512].fill(0x4E);
+    want[6 * 512 + 16..6 * 512 + 32].copy_from_slice(&partial);
+    want[4096 + 100..4096 + 116].copy_from_slice(&partial);
+    assert_eq!(got, want);
 
     let _ = std::fs::remove_file(&child_path);
     let _ = std::fs::remove_file(&parent_path);

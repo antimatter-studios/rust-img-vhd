@@ -28,6 +28,7 @@ python3 "$MAKE_DIFFERENCING" child.vhd parent.vhd 2:3 $((7 * MiB / 512)):1
 check "make-differencing.py turned the child into one" test $? -eq 0
 
 qemu-img convert -f vpc -O raw parent.vhd want.raw
+cp want.raw parent.before.raw
 printf '\356%.0s' $(seq 1536) | dd of=want.raw bs=1 seek=1024 conv=notrunc 2>/dev/null
 printf '\335%.0s' $(seq 512) | dd of=want.raw bs=1 seek=$((7 * MiB)) conv=notrunc 2>/dev/null
 
@@ -48,15 +49,45 @@ mkdir elsewhere
 (cd elsewhere && img.vhd ../child.vhd read >../from-elsewhere.raw)
 same "the parent is found beside the child" from-elsewhere.raw want.raw
 
-# A differencing image has no write path in the library: the verb exists,
-# answers `not implemented` with the library's reason, and changes nothing.
-cp child.vhd child.before
-printf 'x' | img.vhd child.vhd write --offset 0 >/dev/null 2>"$SANDBOX/diff-write.json"
-check "write to a differencing image exits 3" test "${PIPESTATUS[1]}" -eq 3
-jq_check "write to a differencing image says not implemented, and why" \
-    '(.error | startswith("not implemented")) and (.error | test("differencing")) and .code == 3' \
-    "$SANDBOX/diff-write.json"
-same "the refused write left the child as it was" child.vhd child.before
+# Writes land in the child, marking only the sectors written; every
+# other sector still reads through to the parent. The expected image is
+# the parent's raw bytes from qemu-img with dd overlaying the writes:
+# no step of the expectation goes through this crate.
+overlay() {
+    dd if="$3" of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
+cp parent.vhd parent.before
+
+head -c 512 /dev/zero | tr '\0' '\173' >full.bin
+head -c 16 /dev/zero | tr '\0' '\134' >partial.bin
+
+# A full sector over a clear bit inside a block the child allocated:
+# before the write it reads through to the parent's 0x11.
+img.vhd child.vhd write --offset 2560 <full.bin >w1.json
+jq_check "write reports the full sector" '.offset == 2560 and .bytes == 512' w1.json
+overlay want.raw 2560 full.bin
+
+# A partial sector over a clear bit inside an allocated block: the rest
+# of the sector must be the parent's 0x11, not zero or stale bytes.
+img.vhd child.vhd write --offset $((6 * 512 + 16)) <partial.bin >w2.json
+jq_check "write reports the partial sector" ".offset == $((6 * 512 + 16)) and .bytes == 16" w2.json
+overlay want.raw $((6 * 512 + 16)) partial.bin
+
+# A partial sector in a block the child has not allocated: allocating
+# it must preserve the parent's bytes around the write.
+img.vhd child.vhd write --offset $((5 * MiB + 100)) <partial.bin >w3.json
+jq_check "write reports the new block's partial sector" ".offset == $((5 * MiB + 100)) and .bytes == 16" w3.json
+overlay want.raw $((5 * MiB + 100)) partial.bin
+
+img.vhd child.vhd info >after.json
+jq_check "writing kept it a differencing image" '.vhd.disk_type == "differencing"' after.json
+jq_check "writing kept its backing" '.backing == "parent.vhd"' after.json
+same "writing left the parent untouched" parent.vhd parent.before
+
+img.vhd child.vhd read >child.raw
+same "the child reads what was written over the parent" child.raw want.raw
+qemu-img convert -f vpc -O raw parent.vhd parent.after.raw
+same "qemu-img still reads the parent as it was" parent.after.raw parent.before.raw
 
 # Without its parent the child cannot be read, and says so.
 mv parent.vhd parent.moved
