@@ -9,8 +9,9 @@
 //! `open_on_device` / `open_rw_on_device` constructors take any
 //! caller-supplied device (FSKit block resource, slice reader, etc.).
 //!
-//! Write support is in for fixed and dynamic disks. Differencing
-//! writes are still TODO and surface as [`Error::ReadOnly`].
+//! Write support is in for fixed, dynamic and differencing disks. A
+//! differencing write marks only the written sectors in its bitmap, so
+//! every other sector still reads through to its parent.
 //!
 //! See the crate-level
 //! [`README`](https://github.com/antimatter-studios/rust-img-vhd) for
