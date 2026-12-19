@@ -82,6 +82,32 @@ else
     ok "no Refused differencing-writes row survives the gather"
 fi
 
+stale_interface="$(python3 - "$SANDBOX/docs/features.md" <<'PY'
+import sys
+
+section = None
+with open(sys.argv[1], encoding="utf-8") as f:
+    for line in f:
+        if line.startswith("## "):
+            section = line[3:].strip()
+        elif section == "Interfaces" and line.startswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if (
+                cells
+                and "write" in cells[0]
+                and "differencing image" in cells[0]
+                and len(cells) > 1
+                and cells[1].startswith("Not supported")
+            ):
+                print("|".join(cells))
+PY
+)"
+if [ -n "$stale_interface" ]; then
+    fail "the gathered Interfaces table still refuses CLI writes to a differencing image: $stale_interface"
+else
+    ok "the gathered Interfaces table no longer refuses CLI writes to a differencing image"
+fi
+
 if grep -q 'writes are still TODO' "$REPO/src/lib.rs"; then
     fail "src/lib.rs still says differencing writes are TODO"
 else
