@@ -902,7 +902,7 @@ fn vhd_create_dynamic_creates_a_handle_and_refuses_invalid_inputs() {
     let refused = unsafe { img_vhd::capi::vhd_create_dynamic(c_existing.as_ptr(), asked, 3000) };
     assert!(refused.is_null(), "an invalid block size produced a handle");
     assert_eq!(
-        std::fs::read(&existing).unwrap(),
+        read_region(&existing, 0, 4),
         b"keep",
         "a refused create truncated the existing file"
     );

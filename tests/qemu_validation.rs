@@ -3,7 +3,7 @@
 //! Gated behind the `qemu-validation` feature so regular `cargo test`
 //! does not require qemu-img on PATH. Run with:
 //!
-//!     cargo test --features qemu-validation --test qemu_validation
+//!     cargo test --features qemu-validation,ffi --test qemu_validation
 //!
 //! Licensing posture: `qemu-img` is invoked as a separate OS process.
 //! No QEMU source or binary is linked into this crate, and `qemu-img`

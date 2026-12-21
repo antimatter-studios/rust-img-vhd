@@ -79,6 +79,56 @@ pub unsafe extern "C" fn vhd_create_fixed(
     }
 }
 
+/// Create a fresh dynamic-VHD at `path` of at least
+/// `virtual_size_bytes` bytes with `block_size`-byte blocks and return a
+/// RW device handle. `virtual_size_bytes` must be a positive multiple of
+/// 512 and is rounded up to the size the footer's CHS geometry describes
+/// exactly, as qemu-img does. `block_size` must be a power of two of at
+/// least 512 bytes, and the block table it needs must not exceed the
+/// format's 64 MiB bound. The handle's `fs_core_device_size_bytes` is
+/// the size created.
+///
+/// On failure returns NULL without creating or truncating the file;
+/// consult `fs_core_last_error_message()`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vhd_create_dynamic(
+    path: *const c_char,
+    virtual_size_bytes: u64,
+    block_size: u32,
+) -> *mut FsCoreDevice {
+    if path.is_null() {
+        set_last_error("path is null");
+        return ptr::null_mut();
+    }
+    let res = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let cstr = unsafe { CStr::from_ptr(path) };
+        let s = match cstr.to_str() {
+            Ok(s) => s,
+            Err(_) => {
+                set_last_error("path is not valid UTF-8");
+                return ptr::null_mut();
+            }
+        };
+        match VhdReader::create_dynamic(Path::new(s), virtual_size_bytes, block_size) {
+            Ok(r) => FsCoreDevice::into_handle(Arc::new(r)),
+            Err(e) => {
+                set_last_error(e.to_string());
+                ptr::null_mut()
+            }
+        }
+    }));
+    match res {
+        Ok(p) => p,
+        Err(panic) => {
+            set_last_error(format!(
+                "panic in vhd_create_dynamic: {}",
+                fs_core::ffi::panic_message(&panic)
+            ));
+            ptr::null_mut()
+        }
+    }
+}
+
 /// Open a VHD image whose backing storage is an existing
 /// [`FsCoreDevice`] handle. Use this when the caller already holds the
 /// device (e.g. an FSKit `FSBlockDeviceResource` lifted into an

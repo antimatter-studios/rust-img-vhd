@@ -58,6 +58,21 @@ FsCoreDevice *vhd_open_rw(const char *path);
 FsCoreDevice *vhd_create_fixed(const char *path, uint64_t virtual_size_bytes);
 
 /*
+ * Create a fresh dynamic-VHD at `path` of at least `virtual_size_bytes`
+ * bytes with `block_size`-byte blocks, and return a RW device handle.
+ *
+ * `virtual_size_bytes` must be a positive multiple of 512 and is rounded
+ * up to the size the footer's CHS geometry describes exactly, as qemu-img
+ * does. `block_size` must be a power of two of at least 512 bytes, and
+ * the block table it needs must not exceed the format's 64 MiB bound.
+ * `fs_core_device_size_bytes` on the handle gives the size created.
+ *
+ * On failure returns NULL and `fs_core_last_error_message()` has detail;
+ * a refused create does not create or truncate the file.
+ */
+FsCoreDevice *vhd_create_dynamic(const char *path, uint64_t virtual_size_bytes, uint32_t block_size);
+
+/*
  * Stack a VHD reader on top of an existing FsCoreDevice handle (for
  * example, a callback-backed device wrapping an FSKit
  * FSBlockDeviceResource, or a slice reader). On success the returned

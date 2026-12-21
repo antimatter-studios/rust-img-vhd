@@ -254,8 +254,8 @@ tasks:
     # leaves this exiting 0 having cross-validated nothing -- and the
     # debug tier's own count would not move by one.
     cmds:
-      - 'cargo test --locked --features qemu-validation --test qemu_validation --no-run'
-      - 'bash ../rust-fs-core/scripts/tier.sh qemu-validation qemu 120 9000 -- cargo test --locked --features qemu-validation --test qemu_validation'
+      - 'cargo test --locked --features qemu-validation,ffi --test qemu_validation --no-run'
+      - 'bash ../rust-fs-core/scripts/tier.sh qemu-validation qemu 120 9000 -- cargo test --locked --features qemu-validation,ffi --test qemu_validation'
       - 'bash ../rust-fs-core/scripts/test-floor.sh qemu 10'
 
   cli:install:
