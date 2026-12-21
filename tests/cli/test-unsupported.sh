@@ -15,12 +15,12 @@ not_implemented() {
         '.error | startswith("not implemented")' "$SANDBOX/error.json"
 }
 
-not_implemented "set" img.vhd disk.vhd set vhd.saved_state false
+not_implemented "resize" img.vhd disk.vhd resize 16M
 same "no refused verb changed the image" disk.vhd before.vhd
 
 # --text turns the error into a line for a person, with the same status.
-img.vhd disk.vhd set vhd.saved_state false --text 2>set.txt
-check "set --text exits 3" test $? -eq 3
-check "set --text says not implemented" grep -q 'img.vhd: not implemented' set.txt
+img.vhd disk.vhd resize 16M --text 2>resize.txt
+check "resize --text exits 3" test $? -eq 3
+check "resize --text says not implemented" grep -q 'img.vhd: not implemented' resize.txt
 
 finish
