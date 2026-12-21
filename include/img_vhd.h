@@ -36,9 +36,10 @@ extern "C" {
 FsCoreDevice *vhd_open(const char *path);
 
 /*
- * Open `path` read-write as a VHD image. Fixed and dynamic VHDs accept
- * writes; `fs_core_device_write_at` on a differencing handle returns
- * FS_CORE_READ_ONLY until that path lands.
+ * Open `path` read-write as a VHD image. Fixed, dynamic and differencing
+ * VHDs accept writes; on a differencing handle `fs_core_device_write_at`
+ * marks only the written sectors in the child's bitmap, and every other
+ * sector still reads through to its parent.
  *
  * On failure returns NULL.
  */

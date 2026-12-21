@@ -23,10 +23,11 @@ pub unsafe extern "C" fn vhd_open(path: *const c_char) -> *mut FsCoreDevice {
     open_path(path, false, "vhd_open")
 }
 
-/// Open `path` (NUL-terminated UTF-8) read-write as a VHD image. Fixed
-/// and dynamic VHDs accept writes; opening a differencing VHD this way
-/// succeeds, but `fs_core_device_write_at` on the returned handle
-/// returns `FS_CORE_READ_ONLY` until the differencing write path lands.
+/// Open `path` (NUL-terminated UTF-8) read-write as a VHD image. Fixed,
+/// dynamic and differencing VHDs accept writes; on a differencing handle
+/// `fs_core_device_write_at` marks only the written sectors in the
+/// child's bitmap, and every other sector still reads through to its
+/// parent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vhd_open_rw(path: *const c_char) -> *mut FsCoreDevice {
     open_path(path, true, "vhd_open_rw")

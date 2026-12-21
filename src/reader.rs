@@ -46,9 +46,9 @@ pub struct VhdReader {
     /// `Arc<dyn BlockDevice>` because `BlockDevice` is `Send + Sync` and
     /// the reader may live behind an `Arc` itself (FFI handles).
     dev: Arc<dyn BlockDevice>,
-    /// Whether the underlying device was opened RW. Even when this is
-    /// true, write_at still gates on subtype having a write path —
-    /// fixed and dynamic today; differencing rejects with [`Error::ReadOnly`].
+    /// Whether the backing device was opened RW. Fixed, dynamic and
+    /// differencing writes all have a path, so this is the only gate
+    /// `write_at` applies before dispatching to one.
     writable: bool,
     footer: Footer,
     /// `None` for fixed disks. For dynamic and differencing, the
@@ -1560,8 +1560,8 @@ impl fs_core::BlockRead for VhdReader {
     }
 }
 
-/// Fixed and dynamic VHDs opened RW have a write path. Differencing
-/// delegates to [`VhdReader::write_at`] for every subtype.
+/// Fixed, dynamic and differencing VHDs opened RW all have a write path.
+/// Every subtype delegates to [`VhdReader::write_at`].
 impl fs_core::BlockDevice for VhdReader {
     fn write_at(&self, offset: u64, buf: &[u8]) -> fs_core::Result<()> {
         VhdReader::write_at(self, offset, buf).map_err(vhd_to_fs_core_error)

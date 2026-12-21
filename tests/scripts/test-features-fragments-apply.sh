@@ -6,7 +6,8 @@
 # a new row instead of replacing the old one. #180 added a Supported row for
 # writes to differencing images with a longer first cell than the Refused row
 # already in docs/features.md, so gathering the page leaves both saying what
-# can be done. The crate docs also still say those writes are TODO.
+# can be done. The check below also confirms the crate docs no longer call
+# those writes TODO.
 #
 # Run with rust-fs-core checked out beside this repository, as it is in CI.
 set -uo pipefail
