@@ -2583,3 +2583,143 @@ fn an_allocation_onto_a_device_that_cannot_grow_leaves_the_image_untouched() {
     );
     VhdReader::open(&path).expect("the image must still open");
 }
+
+// ---------------------------------------------------------------------------
+// Resizing
+
+/// Growing a fixed image keeps every guest byte, leaves the new range
+/// zero, and keeps the footer's original size, timestamp and unique id.
+#[test]
+fn resize_grows_a_fixed_image_and_preserves_guest_bytes_and_footer_identity() {
+    let path = tmp_path("resize_fixed");
+    let created = VhdReader::create_fixed(&path, 16 * 1024).unwrap();
+    let old_size = created.virtual_size();
+    drop(created);
+
+    let r = VhdReader::open_rw(&path).unwrap();
+    let first = vec![0xA5u8; 1024];
+    let last = vec![0x5Au8; 512];
+    r.write_at(0, &first).unwrap();
+    r.write_at(old_size - 512, &last).unwrap();
+    r.flush_writes().unwrap();
+    let original_size = r.footer().original_size;
+    let unique_id = r.footer().unique_id;
+    let timestamp = r.footer_bytes()[24..28].to_vec();
+    drop(r);
+
+    let wanted = old_size + 1024 * 1024;
+    let r = VhdReader::resize(&path, wanted).unwrap();
+    let new_size = r.virtual_size();
+    assert!(new_size >= wanted, "resized to {new_size}, asked for {wanted}");
+    assert!(new_size > old_size);
+    assert_eq!(r.disk_type(), DiskType::Fixed);
+    assert_eq!(r.footer().original_size, original_size);
+    assert_eq!(r.footer().current_size, new_size);
+    assert_eq!(r.footer().unique_id, unique_id);
+    assert_eq!(&r.footer_bytes()[24..28], &timestamp[..]);
+
+    let mut got = vec![0u8; first.len()];
+    r.read_at(0, &mut got).unwrap();
+    assert_eq!(got, first, "the first guest bytes changed");
+    let mut got = vec![0u8; last.len()];
+    r.read_at(old_size - 512, &mut got).unwrap();
+    assert_eq!(got, last, "the old last guest sector changed");
+    let mut fresh = vec![0xCCu8; 1024];
+    r.read_at(old_size, &mut fresh).unwrap();
+    assert!(fresh.iter().all(|&b| b == 0), "the new range is not zero");
+
+    let written = vec![0x77u8; 512];
+    r.write_at(new_size - 512, &written).unwrap();
+    r.flush_writes().unwrap();
+    drop(r);
+
+    let r = VhdReader::open_rw(&path).unwrap();
+    assert_eq!(r.virtual_size(), new_size);
+    let mut got = vec![0u8; 512];
+    r.read_at(new_size - 512, &mut got).unwrap();
+    assert_eq!(got, written, "a write in the new range did not round-trip");
+}
+
+/// Growing a dynamic image keeps its allocated blocks and bitmaps, makes
+/// the new range read zero, and keeps original size, timestamp and id.
+#[test]
+fn resize_grows_a_dynamic_image_and_preserves_allocated_blocks_and_bat() {
+    let path = tmp_path("resize_dynamic");
+    let created = VhdReader::create_dynamic(&path, 16 * 1024, 4096).unwrap();
+    let old_size = created.virtual_size();
+    drop(created);
+
+    let r = VhdReader::open_rw(&path).unwrap();
+    let first = vec![0x11u8; 512];
+    let last = vec![0x22u8; 512];
+    r.write_at(0, &first).unwrap();
+    r.write_at(old_size - 512, &last).unwrap();
+    r.flush_writes().unwrap();
+    let original_size = r.footer().original_size;
+    let unique_id = r.footer().unique_id;
+    let timestamp = r.footer_bytes()[24..28].to_vec();
+    drop(r);
+
+    let wanted = old_size + 8 * 1024;
+    let r = VhdReader::resize(&path, wanted).unwrap();
+    let new_size = r.virtual_size();
+    assert!(new_size >= wanted, "resized to {new_size}, asked for {wanted}");
+    assert!(new_size > old_size);
+    assert_eq!(r.disk_type(), DiskType::Dynamic);
+    assert_eq!(r.footer().original_size, original_size);
+    assert_eq!(r.footer().current_size, new_size);
+    assert_eq!(r.footer().unique_id, unique_id);
+    assert_eq!(&r.footer_bytes()[24..28], &timestamp[..]);
+
+    let mut got = vec![0u8; 512];
+    r.read_at(0, &mut got).unwrap();
+    assert_eq!(got, first, "the first allocated block changed");
+    let mut got = vec![0u8; 512];
+    r.read_at(old_size - 512, &mut got).unwrap();
+    assert_eq!(got, last, "the old last allocated sector changed");
+    let mut fresh = vec![0xCCu8; 1024];
+    r.read_at(old_size, &mut fresh).unwrap();
+    assert!(fresh.iter().all(|&b| b == 0), "the new range is not zero");
+
+    let written = vec![0x33u8; 512];
+    r.write_at(new_size - 512, &written).unwrap();
+    r.flush_writes().unwrap();
+    drop(r);
+
+    let r = VhdReader::open_rw(&path).unwrap();
+    assert_eq!(r.virtual_size(), new_size);
+    let mut got = vec![0u8; 512];
+    r.read_at(new_size - 512, &mut got).unwrap();
+    assert_eq!(got, written, "a write in the new range did not round-trip");
+}
+
+/// Shrinking is refused before anything is changed, for fixed and dynamic
+/// images, as are zero and non-sector sizes.
+#[test]
+fn resize_refuses_shrinking_and_invalid_sizes_without_changing_the_image() {
+    for dynamic in [false, true] {
+        let name = if dynamic { "dynamic" } else { "fixed" };
+        let path = tmp_path(&format!("resize_refused_{name}"));
+        let created = if dynamic {
+            VhdReader::create_dynamic(&path, 16 * 1024, 4096).unwrap()
+        } else {
+            VhdReader::create_fixed(&path, 16 * 1024).unwrap()
+        };
+        let old_size = created.virtual_size();
+        drop(created);
+        let before = snapshot(&path);
+
+        for bad in [0, 1000, old_size - 512] {
+            let err = VhdReader::resize(&path, bad)
+                .err()
+                .unwrap_or_else(|| panic!("{name}: resize to {bad} was accepted"));
+            assert!(matches!(err, img_vhd::Error::Corrupt(_)), "{name}: {err:?}");
+            assert_eq!(
+                first_difference(&path, &before),
+                None,
+                "{name}: a refused resize to {bad} changed the image"
+            );
+        }
+        VhdReader::open(&path).expect("the image still opens");
+    }
+}
