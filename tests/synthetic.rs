@@ -823,6 +823,91 @@ fn vhd_open_rw_on_device_says_the_backing_device_is_not_writable() {
     );
 }
 
+/// The C ABI creates a dynamic image, and reports the size it created.
+///
+/// A refused create returns NULL with a last-error message, and must not
+/// create or truncate the file.
+#[cfg(feature = "ffi")]
+#[test]
+fn vhd_create_dynamic_creates_a_handle_and_refuses_invalid_inputs() {
+    use fs_core::ffi::{
+        fs_core_device_close, fs_core_device_size_bytes, fs_core_last_error_message,
+    };
+    use std::ffi::{CStr, CString};
+    use std::ptr;
+
+    let last_error = || unsafe {
+        CStr::from_ptr(fs_core_last_error_message())
+            .to_string_lossy()
+            .into_owned()
+    };
+
+    // A request the geometry rounds up: the handle reports the size
+    // created, not the size asked for.
+    let asked = 8u64 << 20;
+    let block_size = 1u32 << 20;
+    let path = tmp_path("capi_create_dynamic");
+    let c_path = CString::new(path.to_str().unwrap()).unwrap();
+    let handle = unsafe { img_vhd::capi::vhd_create_dynamic(c_path.as_ptr(), asked, block_size) };
+    assert!(
+        !handle.is_null(),
+        "a valid dynamic create returned NULL: {}",
+        last_error()
+    );
+    let created = unsafe { fs_core_device_size_bytes(handle) };
+    assert_eq!(
+        created,
+        img_vhd::footer_build::size_with_exact_geometry(asked),
+        "the handle's size is not the size created"
+    );
+    assert!(created >= asked, "the created size is smaller than asked");
+    unsafe { fs_core_device_close(handle) };
+
+    // A NULL path is refused with a message, not a crash.
+    let null = unsafe { img_vhd::capi::vhd_create_dynamic(ptr::null(), asked, block_size) };
+    assert!(null.is_null(), "a NULL path produced a handle");
+    let msg = last_error();
+    assert!(msg.contains("path is null"), "got {msg:?}");
+
+    // Invalid inputs are refused before a file is made.
+    for (what, size, block) in [
+        ("a block size that is not a power of two", asked, 3000u32),
+        ("a block size below 512", asked, 256),
+        ("a zero virtual size", 0, block_size),
+        ("a virtual size that is not whole sectors", 1000, block_size),
+    ] {
+        let bad = tmp_path(&format!("capi_create_dynamic_{block}_{size}"));
+        let c_bad = CString::new(bad.to_str().unwrap()).unwrap();
+        let out = unsafe { img_vhd::capi::vhd_create_dynamic(c_bad.as_ptr(), size, block) };
+        assert!(out.is_null(), "{what}: accepted, got a handle");
+        let msg = last_error();
+        assert!(!msg.is_empty(), "{what}: refused with no message");
+        assert!(!bad.exists(), "{what}: a refused create left a file behind");
+    }
+
+    // The BAT entry bound is part of create_dynamic's validation too.
+    let over = (u64::from(1u32 << 24) + 1) * 4096;
+    let huge = tmp_path("capi_create_dynamic_bat");
+    let c_huge = CString::new(huge.to_str().unwrap()).unwrap();
+    let out = unsafe { img_vhd::capi::vhd_create_dynamic(c_huge.as_ptr(), over, 4096) };
+    assert!(out.is_null(), "a block table past 64 MiB produced a handle");
+    let msg = last_error();
+    assert!(msg.contains("64 MiB"), "got {msg:?}");
+    assert!(!huge.exists(), "a refused block table left a file behind");
+
+    // An existing file is not truncated by a refused create.
+    let existing = tmp_path("capi_create_dynamic_existing");
+    std::fs::write(&existing, b"keep").unwrap();
+    let c_existing = CString::new(existing.to_str().unwrap()).unwrap();
+    let refused = unsafe { img_vhd::capi::vhd_create_dynamic(c_existing.as_ptr(), asked, 3000) };
+    assert!(refused.is_null(), "an invalid block size produced a handle");
+    assert_eq!(
+        std::fs::read(&existing).unwrap(),
+        b"keep",
+        "a refused create truncated the existing file"
+    );
+}
+
 #[test]
 fn differencing_on_device_rejected() {
     use fs_core::FileDevice;
