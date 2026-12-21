@@ -2403,6 +2403,75 @@ fn a_short_write_of_the_new_footer_is_written_again_whole() {
     assert_eq!(buf, [0xAB; 16]);
 }
 
+/// A fixed image has only its trailing footer, and a partial failed write
+/// of the new saved_state footer is written again whole.
+#[test]
+fn a_failed_fixed_saved_state_write_is_repaired_and_opens() {
+    let path = tmp_path("set_fixed_fail");
+    {
+        let r = VhdReader::create_fixed(&path, 1 << 20).unwrap();
+        r.flush_writes().unwrap();
+    }
+    let footer_at = std::fs::metadata(&*path).unwrap().len() - FOOTER_SIZE as u64;
+    let shorted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&shorted);
+    {
+        let dev = FailingWrites {
+            inner: fs_core::FileDevice::open_rw(&path).unwrap(),
+            refuse: Box::new(move |off, len| {
+                (off == footer_at
+                    && len == FOOTER_SIZE
+                    && !flag.swap(true, std::sync::atomic::Ordering::SeqCst))
+                .then_some(100)
+            }),
+        };
+        let mut r = VhdReader::open_rw_on_device(Arc::new(dev)).unwrap();
+        r.set_saved_state(true)
+            .expect("the retried footer write finishes on a fixed image");
+    }
+    assert!(shorted.load(std::sync::atomic::Ordering::SeqCst));
+    let r = VhdReader::open(&path).expect("the repaired fixed image opens");
+    assert_eq!(r.footer_bytes()[84], 1);
+}
+
+/// A dynamic image's two footer copies survive a persistent failure on
+/// either slot: the copy not being written is a valid footer the reader
+/// opens from, and the guest bytes are untouched.
+#[test]
+fn a_failed_dynamic_saved_state_write_leaves_one_valid_footer_to_open() {
+    for fail_at_zero in [false, true] {
+        let path = tmp_path(if fail_at_zero {
+            "set_dynamic_mirror_fail"
+        } else {
+            "set_dynamic_tail_fail"
+        });
+        build_dynamic_vhd_all_sparse(&path);
+        let footer_at = std::fs::metadata(&*path).unwrap().len() - FOOTER_SIZE as u64;
+        let failing = if fail_at_zero { 0 } else { footer_at };
+        {
+            let dev = FailingWrites {
+                inner: fs_core::FileDevice::open_rw(&path).unwrap(),
+                refuse: Box::new(move |off, len| {
+                    (off == failing && len == FOOTER_SIZE).then_some(100)
+                }),
+            };
+            let mut r = VhdReader::open_rw_on_device(Arc::new(dev)).unwrap();
+            assert!(
+                r.set_saved_state(true).is_err(),
+                "a persistent footer write failure did not reach the caller"
+            );
+        }
+        let r = VhdReader::open(&path).unwrap_or_else(|e| {
+            panic!("fail at zero {fail_at_zero}: image no longer opens: {e:?}")
+        });
+        assert_eq!(
+            r.footer_bytes()[84],
+            u8::from(fail_at_zero),
+            "fail at zero {fail_at_zero}: the surviving copy is not the expected one"
+        );
+    }
+}
+
 /// The one allocation `bat_entry_for` refuses outright: a block at host
 /// offset `2^41 - 512` would need the BAT's "absent" value. The refusal
 /// came after the block range -- which begins at the footer -- had been
