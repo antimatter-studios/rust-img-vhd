@@ -382,7 +382,7 @@ jobs:
         # Outside the budget, so a cold cache's `Compiling` lines land here
         # and not in the tier below (#143). The feature gate means this
         # target is built nowhere else in the workflow.
-        run: cargo test --locked --features qemu-validation --test qemu_validation --no-run
+        run: cargo test --locked --features qemu-validation,ffi --test qemu_validation --no-run
       - name: qemu cross-validation tests
         # A FLOOR, AND ITS OWN, BECAUSE THIS RUN SELECTS BY NAME.
         # `--test qemu_validation` names one integration target, and
@@ -408,7 +408,7 @@ jobs:
         # with the step it lives in (#91).
         shell: bash
         run: |
-          bash ../rust-fs-core/scripts/tier.sh qemu-validation qemu 120 9000 -- cargo test --locked --features qemu-validation --test qemu_validation
+          bash ../rust-fs-core/scripts/tier.sh qemu-validation qemu 120 9000 -- cargo test --locked --features qemu-validation,ffi --test qemu_validation
           bash ../rust-fs-core/scripts/test-floor.sh qemu 10
       # LINTED WHERE IT IS BUILT, AND ONLY HERE CAN IT BE.
       #
@@ -422,7 +422,7 @@ jobs:
       # with the entry and without this, the file would be neither run nor
       # linted by anything except the one `cargo test` above.
       - name: clippy (qemu cross-validation tests)
-        run: cargo clippy --locked --features qemu-validation --test qemu_validation -- -D warnings
+        run: cargo clippy --locked --features qemu-validation,ffi --test qemu_validation -- -D warnings
       - name: keep the tier log
         if: always()
         uses: actions/upload-artifact@v4

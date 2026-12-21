@@ -3,7 +3,7 @@
 //! Gated behind the `qemu-validation` feature so regular `cargo test`
 //! does not require qemu-img on PATH. Run with:
 //!
-//!     cargo test --features qemu-validation --test qemu_validation
+//!     cargo test --features qemu-validation,ffi --test qemu_validation
 //!
 //! Licensing posture: `qemu-img` is invoked as a separate OS process.
 //! No QEMU source or binary is linked into this crate, and `qemu-img`
@@ -395,6 +395,67 @@ fn qemu_reads_a_dynamic_vhd_we_created_and_wrote() {
     assert_eq!(
         first_difference, None,
         "qemu-img read a different byte from our dynamic image"
+    );
+}
+
+/// The C ABI's dynamic image is one qemu-img reads as a dynamic VHD:
+/// vpc format, no byte mapped to data, and every byte converted raw zero.
+#[test]
+fn qemu_reads_a_dynamic_vhd_the_c_abi_created() {
+    use fs_core::ffi::{fs_core_device_close, fs_core_device_size_bytes};
+    use std::ffi::CString;
+
+    let vhd = vhd_path("c-abi-dynamic");
+    let asked = 8u64 << 20;
+    let c_path = CString::new(vhd.to_str().unwrap()).unwrap();
+    let handle = unsafe { img_vhd::capi::vhd_create_dynamic(c_path.as_ptr(), asked, 1 << 20) };
+    assert!(!handle.is_null(), "the C ABI dynamic create returned NULL");
+    let created = unsafe { fs_core_device_size_bytes(handle) };
+    unsafe { fs_core_device_close(handle) };
+
+    let info = run_qemu(&["info", "-f", "vpc", "--output=json", vhd.to_str().unwrap()]);
+    assert!(
+        info.status.success(),
+        "`qemu-img info -f vpc` failed:\n{}",
+        String::from_utf8_lossy(&info.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&info.stdout).expect("info JSON parses");
+    assert_eq!(v["format"], "vpc");
+    assert_eq!(
+        v["virtual-size"].as_u64(),
+        Some(created),
+        "qemu-img's virtual-size is not the size created"
+    );
+
+    let mapped = run_qemu(&["map", "-f", "vpc", "--output=json", vhd.to_str().unwrap()]);
+    assert!(
+        mapped.status.success(),
+        "`qemu-img map -f vpc` failed:\n{}",
+        String::from_utf8_lossy(&mapped.stderr)
+    );
+    let map: serde_json::Value = serde_json::from_slice(&mapped.stdout).expect("map JSON parses");
+    let regions = map.as_array().expect("map JSON is an array");
+    assert!(!regions.is_empty(), "qemu-img mapped no regions");
+    assert!(
+        regions.iter().all(|region| region["data"] == false),
+        "qemu-img maps a byte of a fresh dynamic image to data: {map}"
+    );
+
+    let raw = raw_path("c-abi-dynamic");
+    qemu_convert_vpc_to_raw(&vhd, &raw);
+    assert_eq!(
+        std::fs::metadata(&raw).unwrap().len(),
+        created,
+        "qemu-img's raw is a different size"
+    );
+    let mismatch = first_mismatch(
+        created,
+        |at, buf| buf.copy_from_slice(&read_region(&raw, at, buf.len())),
+        |_| 0,
+    );
+    assert_eq!(
+        mismatch, None,
+        "qemu-img converted a non-zero byte from the C ABI's dynamic image"
     );
 }
 
