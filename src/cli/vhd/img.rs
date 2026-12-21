@@ -41,6 +41,9 @@ pub const KEYS: &[&str] = &[
     "vhd",
 ];
 
+/// The keys `set` accepts, and the values each takes.
+pub const SETTABLE: &[&str] = &["vhd.saved_state"];
+
 /// How much of the guest is moved at a time.
 const CHUNK: usize = 1 << 20;
 
@@ -145,12 +148,22 @@ fn command() -> Cmd {
         )
         .subcommand(
             Cmd::new("set")
-                .about("Change a property (not implemented)")
-                .arg(Arg::new("key").value_name("KEY").required(true))
+                .about("Change a supported footer property")
+                .arg(
+                    Arg::new("key")
+                        .value_name("KEY")
+                        .help(format!("One of: {}", SETTABLE.join(", ")))
+                        .required(true),
+                )
                 .arg(Arg::new("value").value_name("VALUE").required(true))
                 .after_help(
-                    "Examples:\n  img.vhd disk.vhd set vhd.saved_state false\n\n\
-                     Answers `not implemented` (exit 3): the library changes no footer field.",
+                    "Accepted keys:\n  vhd.saved_state true|false   Set the footer's saved-state flag\n\n\
+                     Examples:\n  img.vhd disk.vhd set vhd.saved_state false\n\n\
+                     The updated footer is written to the trailing slot and, for dynamic and \
+                     differencing images, to the offset-0 mirror with a valid checksum. A fixed \
+                     image has no mirror. Unknown keys and values other than true or false are \
+                     refused (exit 2), and a read-only image is refused (exit 1); the image is \
+                     left untouched in every refusal.",
                 ),
         )
         .subcommand(
@@ -230,9 +243,12 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
             sub.get_one::<u64>("block-size").copied(),
             sub.get_flag("force"),
         ),
-        "set" => Err(CliError::not_implemented(
-            "set: this library changes no footer or header field",
-        )),
+        "set" => set(
+            image,
+            sub.get_one::<String>("key").expect("clap requires the key"),
+            sub.get_one::<String>("value")
+                .expect("clap requires the value"),
+        ),
         "resize" => resize(
             image,
             *sub.get_one::<u64>("size").expect("clap requires the size"),
@@ -243,6 +259,30 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
 
 fn vhd_error(image: &Path, e: img_vhd::Error) -> CliError {
     CliError::failed(format!("{}: {e}", image.display()))
+}
+
+/// Change one property from the documented allowlist.
+fn set(image: &Path, key: &str, value: &str) -> Result<Outcome, CliError> {
+    match key {
+        "vhd.saved_state" => {
+            let saved = match value {
+                "true" => true,
+                "false" => false,
+                other => {
+                    return Err(CliError::usage(format!(
+                        "invalid value {other:?} for vhd.saved_state: expected true or false"
+                    )));
+                }
+            };
+            let mut r = VhdReader::open_rw(image).map_err(|e| vhd_error(image, e))?;
+            r.set_saved_state(saved).map_err(|e| vhd_error(image, e))?;
+            Ok(Outcome::report(Json::object([(key, Json::from(saved))])))
+        }
+        other => Err(CliError::usage(format!(
+            "no settable key {other:?}; the keys are {}",
+            SETTABLE.join(", ")
+        ))),
+    }
 }
 
 fn open(image: &Path) -> Result<VhdReader, CliError> {

@@ -821,6 +821,59 @@ impl VhdReader {
         &self.footer_bytes
     }
 
+    /// Change `saved_state` in the footer, preserving every other footer
+    /// field, `unique_id` and every guest byte.
+    ///
+    /// The updated footer, with a recomputed one's-complement checksum, is
+    /// written to the trailing slot and — for a dynamic or differencing
+    /// image — to the offset-0 mirror. A fixed image has no mirror and
+    /// writes only its trailing footer, never over guest data. The two
+    /// footer copies are written one after the other, so a failure leaves
+    /// at least one valid copy for the reader's recovery; a fixed image's
+    /// failed trailing write is attempted again and otherwise the old valid
+    /// footer is restored. A reader opened read-only refuses with
+    /// [`Error::ReadOnly`] before anything is written. Differencing images
+    /// accept this footer change even though guest writes are refused.
+    pub fn set_saved_state(&mut self, saved_state: bool) -> Result<()> {
+        if !self.writable {
+            return Err(Error::ReadOnly("reader was opened read-only"));
+        }
+        let old = self.footer_bytes;
+        let mut new = old;
+        new[crate::format::footer_offsets::SAVED_STATE] = u8::from(saved_state);
+        let checksum = crate::footer::compute_checksum(&new);
+        new[crate::format::footer_offsets::CHECKSUM].copy_from_slice(&checksum.to_be_bytes());
+
+        let tail = self
+            .dev
+            .size_bytes()
+            .checked_sub(FOOTER_SIZE as u64)
+            .ok_or(Error::Corrupt("device is shorter than one footer"))?;
+        if let Err(first) = self.dev_write(tail, &new) {
+            if self.dev_write(tail, &new).is_err() {
+                let _ = self.dev_write(tail, &old);
+                return Err(first);
+            }
+        }
+        if matches!(
+            self.footer.disk_type,
+            DiskType::Dynamic | DiskType::Differencing
+        ) {
+            if let Err(first) = self.dev_write(0, &new) {
+                if self.dev_write(0, &new).is_err() {
+                    let _ = self.dev_write(0, &old);
+                    self.footer_bytes = new;
+                    self.footer_from_mirror = false;
+                    let _ = self.dev_flush();
+                    return Err(first);
+                }
+            }
+        }
+        self.footer_bytes = new;
+        self.footer_from_mirror = false;
+        self.dev_flush()
+    }
+
     /// The dynamic header of a dynamic or differencing image: block size,
     /// table size, and for a differencing image the parent's name and
     /// unique id. `None` for a fixed image, which has none.
