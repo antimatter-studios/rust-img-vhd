@@ -2,21 +2,35 @@
 
 Tracks every **High** and **Medium** finding from
 [`human-code-report-2026-08-28.md`](human-code-report-2026-08-28.md). The report
-predates the work; this is the current position. Updated 2026-08-30.
+predates the work; this is the current position.
+
+Updated 2026-12-21.
 
 **28 findings** — 7 High, 13 Medium, 8 Low. This covers the 20 High and Medium.
 
 | | High | Medium |
 |---|---|---|
-| Fixed | 5 | 1 |
-| Left for a human decision | 0 | 6 |
-| Fixable, not yet done | 2 | 6 |
+| Fixed | 7 | 9 |
+| Left for a human decision | 0 | 4 |
+| Fixable, not yet done | 0 | 0 |
+
+## How the counts were verified
+
+Verified on 2026-12-21 against `origin/main` `bc510ad`: the seven High and
+thirteen Medium section headings below were counted directly, rather than copied
+from the 2026-08-28 report, and the table above is the count of those headings.
+M8 was checked in `src/reader.rs:914-916` (`writable()` returns `self.writable`)
+and `src/reader.rs:935-963` (`write_at` writes `Fixed` and sends
+`Dynamic | Differencing` to `write_sparse`). The four remaining decisions were
+checked in the same tree: M6 at `src/reader.rs:141`, M7 at `src/reader.rs:58`,
+`:67` and `:85`, M12 at `src/reader.rs:330`, and M11 at `src/capi.rs:211`.
+No finding is counted as fixable-not-yet-done without a matching section.
 
 ---
 
 ## The one that mattered
 
-**H6 — the BAT was allocated from a completely unvalidated on-disk `u32`.**
+### H6 — the BAT was allocated from a completely unvalidated on-disk `u32` — **fixed**
 
 ```rust
 let bat_entries = dyn_hdr.max_table_entries as usize;
@@ -111,7 +125,8 @@ both `vhd_open_on_device` and `vhd_open_rw_on_device`. Each reported the
 read-only name whichever was called, so **a crash report pointed at a function
 the program may never have invoked**. The entry name is now threaded through.
 
-The 25-line duplication itself is left — see below.
+The 25-line duplication itself is left under M6/M7/M12's structure work — the
+wrong panic names that made M10 a finding are fixed.
 
 ### M3 — the sector-bitmap arithmetic, open-coded twice with opposite bounds discipline — **fixed**
 
@@ -170,16 +185,38 @@ fixtures stayed literal: the shared `read_u32` flipped to little-endian fails 42
 tests where the two old copies failed 37 and 19; the shared `DISK_TYPE` moved by
 a byte fails 39 where the old copy failed 37.
 
-### M6, M7, M8, M12 — structure and naming — **needs your decision**
+### M6, M7, M12 — structure and naming — **needs your decision**
 
-`open_inner` at 90 lines doing seven jobs; three parallel `Option` fields that
-must agree, guarded six times; `writable` the field and `writable()` the method
-meaning different things; `next_alloc_off` encoding a file-layout assumption
-nothing verifies. Each is a real observation and each fix changes a shape rather
-than correcting a defect.
+These remain open, with current evidence, and each fix changes a shape rather
+than correcting a defect:
 
-M8 is worth your attention: a field and a method with the same name and
-different meanings is a trap, but renaming either touches the public surface.
+- **M6** — still open. `open_inner` (`src/reader.rs:141-458`) is still one
+  constructor doing the footer, dynamic-header, BAT, parent and allocation-state
+  work, with the five-tuple at `src/reader.rs:198`; there is no separate
+  `SparseState` constructor.
+- **M7** — still open. The parallel `Option` fields remain at
+  `src/reader.rs:58` (`dynamic`), `:67` (`bat`) and `:85` (`next_alloc_off`),
+  with the defensive guards at `src/reader.rs:1075`, `:1100`, `:1224`, `:1265`,
+  `:1356`, `:1366`, `:1476` and `:1533`.
+- **M12** — still open. For a normal trailing footer the allocation point is
+  still `dev_size.saturating_sub(FOOTER_SIZE)` at `src/reader.rs:330`; the BAT
+  walk's `walked.highest` is used only when the footer came from the mirror
+  (`src/reader.rs:364-368`), so the canonical-layout assumption remains in the
+  usual case.
+
+### M8 — `writable` the field and `writable()` the method meant different things — **fixed**
+
+#180 (`b34f008`) removed the difference. `VhdReader::writable()` now returns
+the field itself (`src/reader.rs:914-916`), and `write_at` handles all three
+disk types (`src/reader.rs:935-963`): `Fixed` writes through `dev_write`, while
+`Dynamic` and `Differencing` both use `write_sparse`.
+
+**Historical:** when the report was written, the field meant only "the backing
+device was opened RW" while the method also checked the subtype, so a
+differencing image opened RW had `self.writable == true` and
+`self.writable() == false`. That field/method mismatch is what #180 fixed; the
+names are unchanged, but the meanings now agree and the old paragraph is
+historical.
 
 ### M9 — `chs_for_size`'s doc describes an input the function does not take — **fixed**
 
@@ -191,8 +228,10 @@ against a signature taking bytes. Its reference to the sector ceiling now names
 
 ### M11 — `open_path` dereferences a raw pointer but is not an `unsafe fn` — **needs your decision**
 
-Correct, and the fix is a signature change with `unsafe` semantics attached —
-worth doing deliberately rather than in a batch.
+Still open, and still real in the current code: `open_path` is a safe `fn` at
+`src/capi.rs:211` that dereferences its path pointer inside an `unsafe` block at
+`src/capi.rs:217`. The fix is a signature change with `unsafe` semantics
+attached — worth doing deliberately rather than in a batch.
 
 ### M13 — `tmp_path` written three times, only two clean up — **fixed**
 
