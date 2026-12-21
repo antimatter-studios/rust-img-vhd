@@ -4,10 +4,11 @@
 //! The verbs are the shared set for disk images: `info`/`get`, `read`,
 //! `write`, `create`, `resize`, `set`. Metadata is JSON (or `--text`); the
 //! guest's bytes are raw. `read` with no range streams the whole virtual
-//! disk, so converting to a raw image is reading it. A verb the library
-//! cannot do yet still exists and answers `not implemented` with exit
-//! status 3, so a script moved between formats fails loudly instead of
-//! meaning something else.
+//! disk, so converting to a raw image is reading it. `resize` grows fixed
+//! and dynamic images; shrinking is refused before anything is changed. A
+//! verb the library cannot do yet still exists and answers `not
+//! implemented` with exit status 3, so a script moved between formats
+//! fails loudly instead of meaning something else.
 
 use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -154,11 +155,19 @@ fn command() -> Cmd {
         )
         .subcommand(
             Cmd::new("resize")
-                .about("Grow or shrink the virtual disk (not implemented)")
-                .arg(Arg::new("size").value_name("SIZE").required(true))
+                .about("Grow a fixed or dynamic virtual disk (shrinking is refused)")
+                .arg(
+                    Arg::new("size")
+                        .value_name("SIZE")
+                        .help("The new virtual disk size: bytes, or with K, M, G, T (a multiple of 512)")
+                        .value_parser(super::size::parse)
+                        .required(true),
+                )
                 .after_help(
                     "Examples:\n  img.vhd disk.vhd resize 20G\n\n\
-                     Answers `not implemented` (exit 3): the library has no resize.",
+                     Only growth is supported: a size at or below the current virtual size \
+                     is refused (exit 1) before the image is changed. The size is rounded up \
+                     to a whole CHS geometry, as `create` rounds it.",
                 ),
         )
         .after_help(
@@ -224,9 +233,10 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
         "set" => Err(CliError::not_implemented(
             "set: this library changes no footer or header field",
         )),
-        "resize" => Err(CliError::not_implemented(
-            "resize: this library cannot resize a VHD",
-        )),
+        "resize" => resize(
+            image,
+            *sub.get_one::<u64>("size").expect("clap requires the size"),
+        ),
         other => unreachable!("clap knows no verb {other}"),
     }
 }
@@ -318,6 +328,7 @@ pub fn envelope(r: &VhdReader) -> Json {
             Json::object([
                 ("disk_type", Json::from(disk_type_name(r.disk_type()))),
                 ("original_size", Json::from(f.original_size)),
+                ("current_size", Json::from(f.current_size)),
                 (
                     "geometry",
                     Json::object([
@@ -683,6 +694,24 @@ fn create(
         image.display()
     );
     if created != size {
+        text.push_str(&format!(
+            " (asked for {size}; rounded up to a whole CHS geometry)"
+        ));
+    }
+    Ok(Outcome::report(envelope(&r)).with_text(text))
+}
+
+/// Grow the image at `image` to `size` and report the resulting image.
+fn resize(image: &Path, size: u64) -> Result<Outcome, CliError> {
+    if size == 0 || !size.is_multiple_of(512) {
+        return Err(CliError::usage(format!(
+            "SIZE {size} is not a positive multiple of 512"
+        )));
+    }
+    let r = VhdReader::resize(image, size).map_err(|e| vhd_error(image, e))?;
+    let resized = r.virtual_size();
+    let mut text = format!("resized {}: {resized} bytes virtual", image.display());
+    if resized != size {
         text.push_str(&format!(
             " (asked for {size}; rounded up to a whole CHS geometry)"
         ));

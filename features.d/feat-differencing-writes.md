@@ -6,4 +6,4 @@
 
 rename: `img.vhd` `resize`, `set`, and `write` on a differencing image
 
-| `img.vhd` `resize` and `set` | Not supported (`not implemented`, exit 3) | 0.5.0 | | `tests/cli/test-unsupported.sh` |
+| `img.vhd` `set` | Not supported (`not implemented`, exit 3) | 0.5.0 | | `tests/cli/test-unsupported.sh` |

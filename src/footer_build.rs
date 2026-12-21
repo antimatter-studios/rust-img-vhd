@@ -63,6 +63,21 @@ pub fn build_dynamic_footer(
     )
 }
 
+/// Rewrite a footer's `current_size` and CHS geometry for `new_size`,
+/// keeping every other field (including `original_size`, timestamp and
+/// unique id) and recomputing the checksum.
+pub fn resize_footer(footer_bytes: &[u8; FOOTER_SIZE], new_size: u64) -> [u8; FOOTER_SIZE] {
+    let mut f = *footer_bytes;
+    write_u64(&mut f, at::CURRENT_SIZE, new_size);
+    let (cyls, heads, spt) = chs_for_size(new_size);
+    f[at::DISK_GEOMETRY..at::DISK_GEOMETRY + 2].copy_from_slice(&cyls.to_be_bytes());
+    f[at::DISK_GEOMETRY + 2] = heads;
+    f[at::DISK_GEOMETRY + 3] = spt;
+    let cs = compute_checksum(&f);
+    write_u32(&mut f, at::CHECKSUM.start, cs);
+    f
+}
+
 fn build_footer(virtual_size_bytes: u64, disk_type: u32, data_offset: u64) -> [u8; FOOTER_SIZE] {
     let mut f = [0u8; FOOTER_SIZE];
 
