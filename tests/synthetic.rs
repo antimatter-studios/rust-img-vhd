@@ -2610,7 +2610,10 @@ fn resize_grows_a_fixed_image_and_preserves_guest_bytes_and_footer_identity() {
     let wanted = old_size + 1024 * 1024;
     let r = VhdReader::resize(&path, wanted).unwrap();
     let new_size = r.virtual_size();
-    assert!(new_size >= wanted, "resized to {new_size}, asked for {wanted}");
+    assert!(
+        new_size >= wanted,
+        "resized to {new_size}, asked for {wanted}"
+    );
     assert!(new_size > old_size);
     assert_eq!(r.disk_type(), DiskType::Fixed);
     assert_eq!(r.footer().original_size, original_size);
@@ -2663,7 +2666,10 @@ fn resize_grows_a_dynamic_image_and_preserves_allocated_blocks_and_bat() {
     let wanted = old_size + 8 * 1024;
     let r = VhdReader::resize(&path, wanted).unwrap();
     let new_size = r.virtual_size();
-    assert!(new_size >= wanted, "resized to {new_size}, asked for {wanted}");
+    assert!(
+        new_size >= wanted,
+        "resized to {new_size}, asked for {wanted}"
+    );
     assert!(new_size > old_size);
     assert_eq!(r.disk_type(), DiskType::Dynamic);
     assert_eq!(r.footer().original_size, original_size);

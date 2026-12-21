@@ -151,6 +151,23 @@ pub fn build_dynamic_header(
     h
 }
 
+/// Rewrite an existing dynamic header's BAT location and length,
+/// keeping every other field (block size, parent id/name/locators) and
+/// recomputing the checksum.
+pub fn resize_dynamic_header(
+    header_bytes: &[u8; DYN_HEADER_SIZE],
+    table_offset: u64,
+    max_table_entries: u32,
+) -> [u8; DYN_HEADER_SIZE] {
+    let mut h = *header_bytes;
+    h[at::TABLE_OFFSET..at::TABLE_OFFSET + 8].copy_from_slice(&table_offset.to_be_bytes());
+    h[at::MAX_TABLE_ENTRIES..at::MAX_TABLE_ENTRIES + 4]
+        .copy_from_slice(&max_table_entries.to_be_bytes());
+    let cs = compute_checksum(&h);
+    h[at::CHECKSUM].copy_from_slice(&cs.to_be_bytes());
+    h
+}
+
 pub fn compute_checksum(header_bytes: &[u8]) -> u32 {
     ones_complement_checksum(header_bytes, DYN_HEADER_SIZE, at::CHECKSUM)
 }

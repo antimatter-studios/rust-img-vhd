@@ -25,10 +25,12 @@
 //! entry points reject differencing images that reference a parent.
 
 use crate::bat::{Bat, Rules};
-use crate::dynamic::{DynamicHeader, BAT_UNALLOCATED, DYN_HEADER_SIZE};
+use crate::dynamic::{resize_dynamic_header, DynamicHeader, BAT_UNALLOCATED, DYN_HEADER_SIZE};
 use crate::error::{Error, Result};
 use crate::footer::{DiskType, Footer, FOOTER_COOKIE, FOOTER_SIZE};
-use crate::footer_build::{build_dynamic_footer, build_fixed_footer, size_with_exact_geometry};
+use crate::footer_build::{
+    build_dynamic_footer, build_fixed_footer, resize_footer, size_with_exact_geometry,
+};
 use fs_core::{BlockDevice, FileDevice};
 use std::fs::OpenOptions;
 use std::io::{Seek, SeekFrom, Write};
@@ -599,6 +601,192 @@ impl VhdReader {
         drop(file);
 
         Self::open_rw(path.as_ref())
+    }
+
+    /// Grow the VHD at `path` to at least `virtual_size_bytes` and open
+    /// it read-write.
+    ///
+    /// The size is validated as a positive multiple of 512 and rounded up
+    /// as [`VhdReader::create_fixed`] and [`VhdReader::create_dynamic`]
+    /// round it, so the footer's CHS geometry describes it exactly. The
+    /// footer mirror (for dynamic images) and trailing footer are rewritten
+    /// with valid checksums, `current_size` takes the new virtual size,
+    /// and `original_size`, `unique_id`, timestamp and every existing
+    /// guest byte are preserved.
+    ///
+    /// **Only growth is supported.** A request at or below the current
+    /// virtual size is refused before anything is written, because
+    /// shrinking could discard guest or allocated block bytes. A
+    /// differencing image is also refused: its virtual size is bounded by
+    /// its parent's. The new image is built beside `path` and renamed
+    /// over it only after it is complete, so a failure leaves the
+    /// original untouched and no temporary file behind.
+    pub fn resize<P: AsRef<Path>>(path: P, virtual_size_bytes: u64) -> Result<Self> {
+        let p = path.as_ref();
+        if virtual_size_bytes == 0 || !virtual_size_bytes.is_multiple_of(SECTOR_SIZE) {
+            return Err(Error::Corrupt(
+                "resize: virtual_size must be a positive multiple of 512",
+            ));
+        }
+        let src = Self::open(p)?;
+        if src.disk_type() == DiskType::Differencing {
+            return Err(Error::Unsupported(
+                "resize: a differencing image's size is fixed by its parent",
+            ));
+        }
+        let old_size = src.virtual_size();
+        if virtual_size_bytes <= old_size {
+            return Err(Error::Corrupt(
+                "resize: shrinking is refused; a VHD only grows",
+            ));
+        }
+        let new_size = size_with_exact_geometry(virtual_size_bytes);
+        let tmp = Self::resize_temp_path(p);
+        let built = (|| -> Result<()> {
+            let mut out = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&tmp)?;
+            let new_footer = resize_footer(&src.footer_bytes, new_size);
+            match src.disk_type() {
+                DiskType::Fixed => {
+                    let total = new_size
+                        .checked_add(FOOTER_SIZE as u64)
+                        .ok_or(Error::Corrupt("resize: size overflow"))?;
+                    out.set_len(total)?;
+                    let mut buf = vec![0u8; 1 << 20];
+                    let mut at = 0u64;
+                    while at < old_size {
+                        let n = ((old_size - at) as usize).min(buf.len());
+                        src.read_at(at, &mut buf[..n])?;
+                        out.seek(SeekFrom::Start(at))?;
+                        out.write_all(&buf[..n])?;
+                        at += n as u64;
+                    }
+                    out.seek(SeekFrom::Start(new_size))?;
+                    out.write_all(&new_footer)?;
+                }
+                DiskType::Dynamic => {
+                    let dyn_hdr = src.dynamic.as_ref().ok_or(Error::Corrupt(
+                        "resize: dynamic image has no dynamic header",
+                    ))?;
+                    let block_size = dyn_hdr.block_size as u64;
+                    let bitmap_size = src.bitmap_size;
+                    let block_total = bitmap_size
+                        .checked_add(block_size)
+                        .ok_or(Error::Corrupt("resize: block extent overflows"))?;
+                    let needed = u32::try_from(new_size.div_ceil(block_size))
+                        .map_err(|_| Error::Corrupt("resize: more blocks than a BAT can index"))?;
+                    let entries = needed.max(dyn_hdr.max_table_entries);
+                    if entries > MAX_CREATE_BAT_ENTRIES {
+                        return Err(Error::Corrupt(
+                            "resize: the block table would exceed 64 MiB; use a larger block size",
+                        ));
+                    }
+                    let data_offset = src.footer.data_offset;
+                    if data_offset == u64::MAX {
+                        return Err(Error::Corrupt("resize: dynamic image has no data_offset"));
+                    }
+                    let header_end = data_offset
+                        .checked_add(DYN_HEADER_SIZE as u64)
+                        .ok_or(Error::Corrupt("resize: dynamic header extent overflows"))?;
+                    let table_offset = header_end.div_ceil(SECTOR_SIZE) * SECTOR_SIZE;
+                    let table_len = (u64::from(entries) * 4).div_ceil(SECTOR_SIZE) * SECTOR_SIZE;
+                    let data_start = table_offset
+                        .checked_add(table_len)
+                        .ok_or(Error::Corrupt("resize: BAT extent overflows"))?;
+
+                    let mut hdr_bytes = [0u8; DYN_HEADER_SIZE];
+                    src.dev_read(data_offset, &mut hdr_bytes)?;
+                    let new_hdr = resize_dynamic_header(&hdr_bytes, table_offset, entries);
+
+                    out.set_len(data_start)?;
+                    out.seek(SeekFrom::Start(0))?;
+                    out.write_all(&new_footer)?;
+                    out.seek(SeekFrom::Start(data_offset))?;
+                    out.write_all(&new_hdr)?;
+
+                    let old_entries = dyn_hdr.max_table_entries as usize;
+                    let old_table_offset = dyn_hdr.table_offset;
+                    let mut block_cursor = data_start;
+                    let mut next_entry = 0usize;
+                    const ENTRIES_CHUNK: usize = 16384;
+                    let mut entry_buf = vec![0u8; ENTRIES_CHUNK * 4];
+                    let mut block_buf = vec![0u8; 1 << 20];
+                    while next_entry < old_entries {
+                        let count = (old_entries - next_entry).min(ENTRIES_CHUNK);
+                        let bytes = count * 4;
+                        src.dev_read(
+                            old_table_offset + (next_entry as u64) * 4,
+                            &mut entry_buf[..bytes],
+                        )?;
+                        for slot in entry_buf[..bytes].chunks_exact_mut(4) {
+                            let entry = u32::from_be_bytes([slot[0], slot[1], slot[2], slot[3]]);
+                            if entry == BAT_UNALLOCATED {
+                                continue;
+                            }
+                            let old_block_off = u64::from(entry) * SECTOR_SIZE;
+                            let new_entry = bat_entry_for(block_cursor)?;
+                            let mut copied = 0u64;
+                            while copied < block_total {
+                                let n = ((block_total - copied) as usize).min(block_buf.len());
+                                src.dev_read(old_block_off + copied, &mut block_buf[..n])?;
+                                out.seek(SeekFrom::Start(block_cursor + copied))?;
+                                out.write_all(&block_buf[..n])?;
+                                copied += n as u64;
+                            }
+                            slot.copy_from_slice(&new_entry.to_be_bytes());
+                            block_cursor = block_cursor
+                                .checked_add(block_total)
+                                .ok_or(Error::Corrupt("resize: block extent overflows"))?;
+                        }
+                        out.seek(SeekFrom::Start(table_offset + (next_entry as u64) * 4))?;
+                        out.write_all(&entry_buf[..bytes])?;
+                        next_entry += count;
+                    }
+
+                    let done_bytes = (next_entry as u64) * 4;
+                    let fill =
+                        vec![0xFFu8; table_len.saturating_sub(done_bytes).min(1 << 20) as usize];
+                    out.seek(SeekFrom::Start(table_offset + done_bytes))?;
+                    let mut left = table_len - done_bytes;
+                    while left > 0 {
+                        let n = left.min(fill.len() as u64) as usize;
+                        out.write_all(&fill[..n])?;
+                        left -= n as u64;
+                    }
+                    out.seek(SeekFrom::Start(block_cursor))?;
+                    out.write_all(&new_footer)?;
+                    out.set_len(block_cursor + FOOTER_SIZE as u64)?;
+                }
+                DiskType::Differencing => unreachable!("refused above"),
+            }
+            out.sync_all()?;
+            Ok(())
+        })();
+        drop(src);
+        if let Err(e) = built {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp, p) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        Self::open_rw(p)
+    }
+
+    fn resize_temp_path(path: &Path) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut name = path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        name.push(format!(".resize-{}-{n}.tmp", std::process::id()));
+        path.with_file_name(name)
     }
 
     pub fn virtual_size(&self) -> u64 {
