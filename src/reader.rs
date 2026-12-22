@@ -718,6 +718,13 @@ impl VhdReader {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
+        // Open the finished image beside the child's name before it takes
+        // its place: a parent that does not resolve beside the child is
+        // refused here, leaving no file and whatever was at `path` untouched.
+        if let Err(e) = Self::open_rw(&tmp) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
         if let Err(e) = std::fs::rename(&tmp, path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e.into());
