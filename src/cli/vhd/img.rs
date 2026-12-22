@@ -589,21 +589,19 @@ fn stdin_file() -> Option<std::fs::File> {
     None
 }
 
-/// Whether `input` is the file at `image`: an image written from itself
+/// Whether stdin is the file at `image`: an image written from itself
 /// grows as it is read, each block it allocates landing where the next
 /// read comes from.
-#[cfg(unix)]
-fn is_same_file(input: &std::fs::File, image: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (input.metadata(), std::fs::metadata(image)) {
-        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+/// Asked of the operating system, so another name for the image is caught
+/// too, on Windows as on Unix. Stdin that is no file is not the image.
+fn stdin_is(image: &Path) -> bool {
+    match (
+        same_file::Handle::stdin(),
+        same_file::Handle::from_path(image),
+    ) {
+        (Ok(input), Ok(image)) => input == image,
         _ => false,
     }
-}
-
-#[cfg(not(unix))]
-fn is_same_file(_input: &std::fs::File, _image: &Path) -> bool {
-    false
 }
 
 /// Write everything on stdin into the guest at `offset`.
@@ -636,14 +634,14 @@ fn write(image: &Path, offset: u64) -> Result<Outcome, CliError> {
         ))
     };
     let stdin_error = |e: std::io::Error| CliError::failed(format!("read stdin: {e}"));
+    if stdin_is(image) {
+        return Err(CliError::failed(format!(
+            "{}: stdin is the image being written",
+            image.display()
+        )));
+    }
     let (input, length) = match stdin_file() {
         Some(mut file) => {
-            if is_same_file(&file, image) {
-                return Err(CliError::failed(format!(
-                    "{}: stdin is the image being written",
-                    image.display()
-                )));
-            }
             let len = file.metadata().map_err(stdin_error)?.len();
             let at = file.stream_position().map_err(stdin_error)?;
             let n = len.saturating_sub(at);

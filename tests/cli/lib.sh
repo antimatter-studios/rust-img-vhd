@@ -30,9 +30,11 @@ check() {
 }
 
 # jq_check DESCRIPTION FILTER FILE: ok if jq -e FILTER holds for FILE.
+# FILE is read on stdin, so bash opens it: a Windows jq cannot open the /proc
+# path that <(...) is there.
 jq_check() {
     local what="$1" filter="$2" file="$3"
-    if jq -e "$filter" "$file" >/dev/null 2>&1; then
+    if jq -e "$filter" <"$file" >/dev/null 2>&1; then
         ok
     else
         fail "$what: jq -e '$filter' is false for: $(head -c 2000 "$file")"
