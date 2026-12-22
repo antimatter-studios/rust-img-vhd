@@ -76,7 +76,44 @@ expect_error "a size that is not whole sectors" 2 img.vhd bad.vhd create 1000
 expect_error "a zero size" 2 img.vhd bad.vhd create 0
 expect_error "a block size that is not a power of two" 2 img.vhd bad.vhd create 8M --block-size 3000
 expect_error "a block size for a fixed image" 2 img.vhd bad.vhd create 8M --type fixed --block-size 512K
-expect_error "a type that does not exist" 2 img.vhd bad.vhd create 8M --type differencing
+expect_error "a type that does not exist" 2 img.vhd bad.vhd create 8M --type bogus
+expect_error "differencing without a parent" 2 img.vhd bad.vhd create 8M --type differencing
+expect_error "a parent on a dynamic image" 2 img.vhd bad.vhd create 8M --type dynamic --parent dynamic-8M.vhd
+expect_error "a parent on a fixed image" 2 img.vhd bad.vhd create 8M --type fixed --parent dynamic-8M.vhd
 check "no refused create made a file" test ! -e bad.vhd
+
+# A differencing image is created through the CLI, naming its parent and
+# its parent's unique id, and the oracle sees the same virtual size.
+img.vhd differencing.vhd create 8M --type differencing --parent dynamic-8M.vhd >diff-8M.json
+check "create 8M --type differencing exits 0" test $? -eq 0
+jq_check "differencing: the report is the info envelope" \
+    '[keys_unsorted[]] == ["format","virtual_size","block_size","backing","dirty","vhd"]' diff-8M.json
+jq_check "differencing: disk_type is differencing" '.vhd.disk_type == "differencing"' diff-8M.json
+jq_check "differencing: backing names its parent" '.backing == "dynamic-8M.vhd"' diff-8M.json
+jq_check "differencing: parent unique_id is the parent's footer id" \
+    ".vhd.parent.unique_id == \"$(img.vhd dynamic-8M.vhd get vhd.unique_id --text)\"" diff-8M.json
+img.vhd differencing.vhd info >diff-8M.info.json
+same "differencing: create reports what info then reads" diff-8M.json diff-8M.info.json
+theirs="$(qemu-img info -f vpc --output=json differencing.vhd | jq '."virtual-size"')"
+check "differencing: qemu-img reads the created size" \
+    test "$(jq '.virtual_size' diff-8M.json)" = "$theirs"
+
+# The existing-file rule with --force applies to differencing too.
+cp differencing.vhd diff-keep.vhd
+cp diff-keep.vhd diff-keep.before
+expect_error "differencing over an existing file" 1 \
+    img.vhd diff-keep.vhd create 8M --type differencing --parent dynamic-8M.vhd
+same "the refused differencing create left the file as it was" diff-keep.vhd diff-keep.before
+img.vhd diff-keep.vhd create 8M --type differencing --parent dynamic-8M.vhd --force >diff-forced.json
+jq_check "differencing --force replaces it" '.vhd.disk_type == "differencing"' diff-forced.json
+
+# A missing or invalid parent is refused without writing a file.
+expect_error "a missing parent" 1 \
+    img.vhd orphan.vhd create 8M --type differencing --parent no-such.vhd
+check "a missing parent wrote no child" test ! -e orphan.vhd
+printf 'not a vhd' >not-vhd.bin
+expect_error "an invalid parent" 1 \
+    img.vhd orphan.vhd create 8M --type differencing --parent not-vhd.bin
+check "an invalid parent wrote no child" test ! -e orphan.vhd
 
 finish
