@@ -98,6 +98,8 @@ same "no refused write changed the image" ours-dynamic.vhd before.vhd
 
 # The image redirected onto its own stdin is refused.
 expect_error "the image as its own input" 1 img.vhd ours-dynamic.vhd write --offset 0 <ours-dynamic.vhd
+# For that reason, and not because the image is larger than its disk.
+jq_check "the refusal names stdin as the image" '.error | contains("stdin is the image")' "$SANDBOX/error.json"
 same "the refused self-write changed nothing" ours-dynamic.vhd before.vhd
 
 expect_error "write without --offset" 2 img.vhd ours-dynamic.vhd write </dev/null
