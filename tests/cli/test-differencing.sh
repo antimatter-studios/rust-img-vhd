@@ -76,10 +76,10 @@ img.vhd child.vhd write --offset $((7 * MiB)) <full.bin >w4.json
 jq_check "write reports the sector past the parent's data" ".offset == $((7 * MiB)) and .bytes == 512" w4.json
 overlay want.raw $((7 * MiB)) full.bin
 
-# qemu-io's vpc driver reads the child's marked sectors directly. Its
-# unmarked sectors are zeros, not the parent's: a marked sector holds
-# the parent's bytes around a partial write, while an unmarked neighbour
-# in a newly allocated block is zero.
+# qemu-io's vpc driver reads the child's marked sectors directly; it
+# does not resolve the backing parent for unmarked sectors. A partial
+# write's sector is marked whole, with the parent's bytes filled around
+# its payload, and every marked sector is checked here.
 qemu_io_read() {
     local what="$1" pattern="$2" offset="$3" length="$4"
     check "$what" qemu-io -f vpc -c "read -q -P $pattern $offset $length" child.vhd
@@ -91,10 +91,10 @@ qemu_io_read "qemu-io reads the partial sector's 0x5c payload" 0x5c $((6 * 512 +
 qemu_io_read "qemu-io reads the parent's 0x11 after the partial sector's payload" \
     0x11 $((6 * 512 + 32)) 480
 qemu_io_read "qemu-io reads the new block's partial 0x5c payload" 0x5c $((5 * MiB + 100)) 16
-qemu_io_read "qemu-io reads zeros before the new block's partial payload" \
-    0x00 $((5 * MiB)) 100
-qemu_io_read "qemu-io reads zeros after the new block's partial payload" \
-    0x00 $((5 * MiB + 116)) 396
+qemu_io_read "qemu-io reads the parent's 0x11 before the new block's partial payload" \
+    0x11 $((5 * MiB)) 100
+qemu_io_read "qemu-io reads the parent's 0x11 after the new block's partial payload" \
+    0x11 $((5 * MiB + 116)) 396
 qemu_io_read "qemu-io reads the 0x7b sector past the parent's data" 0x7b $((7 * MiB)) 512
 
 img.vhd child.vhd info >after.json
