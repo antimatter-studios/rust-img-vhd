@@ -30,9 +30,11 @@ check() {
 }
 
 # jq_check DESCRIPTION FILTER FILE: ok if jq -e FILTER holds for FILE.
+# FILE is read on stdin, so bash opens it: a Windows jq cannot open the /proc
+# path that <(...) is there.
 jq_check() {
     local what="$1" filter="$2" file="$3"
-    if jq -e "$filter" "$file" >/dev/null 2>&1; then
+    if jq -e "$filter" <"$file" >/dev/null 2>&1; then
         ok
     else
         fail "$what: jq -e '$filter' is false for: $(head -c 2000 "$file")"
@@ -68,6 +70,15 @@ same() {
 
 mkdir -p "$REPO/tmp"
 SANDBOX="$(mktemp -d "$REPO/tmp/cli-$NAME.XXXXXX")"
+# On Windows (Git Bash) the tools are Windows programs: they are handed, and
+# report back, Windows paths. The mixed form, D:/a/..., is one bash reads
+# as well, so every path built from SANDBOX is the same text on both sides.
+if command -v cygpath >/dev/null 2>&1; then
+    SANDBOX="$(cygpath -m "$SANDBOX")"
+    # jq.exe ends every line it prints with CRLF, and a listing built from
+    # it then never equals one built in bash. pipefail keeps jq -e's status.
+    jq() { command jq "$@" | tr -d '\r'; }
+fi
 trap 'rm -rf "$SANDBOX"' EXIT HUP INT TERM
 
 finish() {
