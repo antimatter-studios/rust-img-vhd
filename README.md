@@ -12,9 +12,9 @@ Published on crates.io as `rust-img-vhd`; the library name is `img_vhd`.
 Reads fixed, dynamic and differencing images, and recovers a damaged trailing
 footer from its mirror as the reference tool does. Writes fixed, dynamic and
 differencing images (BAT allocation, bitmap marking and the footer mirror,
-flushed data, bitmap, BAT entry, footer in that order), creates fixed and
-dynamic images, grows a fixed or dynamic image (shrinking is refused before
-anything is changed) and changes the footer's `saved_state` flag on every
+flushed data, bitmap, BAT entry, footer in that order), creates fixed, dynamic
+and differencing images, grows a fixed or dynamic image (shrinking is refused
+before anything is changed) and changes the footer's `saved_state` flag on every
 variant with valid checksums on the trailing copy and the offset-0 mirror. The
 reader is generic
 over any `rust-fs-core` device, and the C ABI returns `FsCoreDevice` handles.
@@ -40,6 +40,7 @@ img.vhd disk.vhd read -o disk.raw     # the whole virtual disk, as a raw image
 img.vhd disk.vhd read --offset 0 --length 512 | xxd
 img.vhd disk.vhd write --offset 0 < mbr.bin
 img.vhd new.vhd create 64M --type dynamic
+img.vhd child.vhd create 8M --type differencing --parent parent.vhd
 img.vhd disk.vhd resize 20G             # grow fixed or dynamic; shrink refused
 ```
 

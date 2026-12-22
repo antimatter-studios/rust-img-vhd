@@ -63,6 +63,20 @@ pub fn build_dynamic_footer(
     )
 }
 
+/// Compose a 512-byte footer for a differencing VHD whose dynamic header
+/// sits at `dynamic_header_offset`. Like [`build_dynamic_footer`] with the
+/// differencing disk type, mirrored at offset 0 and at the tail.
+pub fn build_differencing_footer(
+    virtual_size_bytes: u64,
+    dynamic_header_offset: u64,
+) -> [u8; FOOTER_SIZE] {
+    build_footer(
+        virtual_size_bytes,
+        disk_type_wire::DIFFERENCING,
+        dynamic_header_offset,
+    )
+}
+
 /// Rewrite a footer's `current_size` and CHS geometry for `new_size`,
 /// keeping every other field (including `original_size`, timestamp and
 /// unique id) and recomputing the checksum.

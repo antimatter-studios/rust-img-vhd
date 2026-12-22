@@ -3,12 +3,12 @@
 CHILD into a differencing image whose parent is PARENT, in place, holding
 only the sectors named.
 
-Neither this repository nor the oracle can create a differencing VHD:
-`qemu-img create -f vpc -b ...` answers "Backing file not supported for
-file format 'vpc'". So the suite takes a dynamic image -- made and written
-by qemu-img/qemu-io, never by the tool under test -- and rewrites the three
-fields that make it a child, straight from the published specification
-rather than through this crate's code:
+The oracle cannot create a differencing VHD: `qemu-img create -f vpc -b ...`
+answers "Backing file not supported for file format 'vpc'". This helper turns
+a dynamic image made and written by qemu-io -- never by the tool under test --
+into an oracle-built differencing input, rewriting the three fields that make
+it a child straight from the published specification rather than through this
+crate's code:
 
   footer (both copies)  disk type 3 -> 4, checksum recomputed
   dynamic header        parent unique id = PARENT's footer unique id,

@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use img_vhd::dynamic::{DYN_HEADER_SIZE, BAT_UNALLOCATED};
+use img_vhd::dynamic::{BAT_UNALLOCATED, DYN_HEADER_SIZE};
 use img_vhd::footer::{Footer, FOOTER_SIZE};
 use img_vhd::{DiskType, VhdReader};
 
@@ -33,21 +33,28 @@ fn create_differencing_writes_a_valid_child_and_returns_rw_reader() {
     let child_path = dir.join("child.vhd");
     let block_size = 4096u32;
 
-    let child = VhdReader::create_differencing(&child_path, &parent_path, size, block_size).unwrap();
+    let child =
+        VhdReader::create_differencing(&child_path, &parent_path, size, block_size).unwrap();
     assert_eq!(child.disk_type(), DiskType::Differencing);
     assert!(child.writable(), "the returned child is writable");
     assert_eq!(child.virtual_size(), size);
     assert_eq!(child.block_size(), block_size);
-    let header = child.dynamic_header().expect("a differencing child has a dynamic header");
+    let header = child
+        .dynamic_header()
+        .expect("a differencing child has a dynamic header");
     assert_eq!(header.parent_name, "parent.vhd");
     assert_eq!(header.parent_unique_id, parent.footer().unique_id);
-    assert!(header.parent_locators.iter().all(|l| l.platform_code == [0; 4]));
+    assert!(header
+        .parent_locators
+        .iter()
+        .all(|l| l.platform_code == [0; 4]));
 
     // Both footer copies are differencing footers with valid checksums.
     let mut file = File::open(&child_path).unwrap();
     let len = file.metadata().unwrap().len();
     let mut tail = [0u8; FOOTER_SIZE];
-    file.seek(SeekFrom::Start(len - FOOTER_SIZE as u64)).unwrap();
+    file.seek(SeekFrom::Start(len - FOOTER_SIZE as u64))
+        .unwrap();
     file.read_exact(&mut tail).unwrap();
     let mut mirror = [0u8; FOOTER_SIZE];
     file.seek(SeekFrom::Start(0)).unwrap();
@@ -101,7 +108,11 @@ fn a_created_child_reads_through_and_marks_only_what_is_written() {
     assert_eq!(sector, [0xCD; 512], "the written sector is the child's");
     let mut next = [0xCD; 512];
     child.read_at(1024, &mut next).unwrap();
-    assert_eq!(&next[..], &before[1024..1536], "the next sector still reads the parent");
+    assert_eq!(
+        &next[..],
+        &before[1024..1536],
+        "the next sector still reads the parent"
+    );
 
     // A fresh handle reads the same bytes.
     drop(child);
@@ -123,24 +134,60 @@ fn create_differencing_refuses_bad_arguments_without_leaving_a_file() {
     let child_path = dir.join("child.vhd");
 
     for (what, path, parent, size, block) in [
-        ("missing parent", &child_path, dir.join("missing.vhd"), 64 * 1024, 4096u32),
+        (
+            "missing parent",
+            &child_path,
+            dir.join("missing.vhd"),
+            64 * 1024,
+            4096u32,
+        ),
         ("zero size", &child_path, parent_path.clone(), 0, 4096),
-        ("unaligned size", &child_path, parent_path.clone(), 64 * 1024 + 1, 4096),
-        ("block size not a power of two", &child_path, parent_path.clone(), 64 * 1024, 3000),
-        ("block size below a sector", &child_path, parent_path.clone(), 64 * 1024, 256),
-        ("mismatched parent size", &child_path, parent_path.clone(), 128 * 1024, 4096),
+        (
+            "unaligned size",
+            &child_path,
+            parent_path.clone(),
+            64 * 1024 + 1,
+            4096,
+        ),
+        (
+            "block size not a power of two",
+            &child_path,
+            parent_path.clone(),
+            64 * 1024,
+            3000,
+        ),
+        (
+            "block size below a sector",
+            &child_path,
+            parent_path.clone(),
+            64 * 1024,
+            256,
+        ),
+        (
+            "mismatched parent size",
+            &child_path,
+            parent_path.clone(),
+            128 * 1024,
+            4096,
+        ),
     ] {
         match VhdReader::create_differencing(path, &parent, size, block) {
             Err(_) => {}
             Ok(_) => panic!("{what}: was accepted"),
         }
-        assert!(!path.exists(), "{what}: a refused create left a file behind");
+        assert!(
+            !path.exists(),
+            "{what}: a refused create left a file behind"
+        );
     }
 
     let not_vhd = dir.join("not.vhd");
     std::fs::write(&not_vhd, b"not a vhd").unwrap();
     assert!(VhdReader::create_differencing(&child_path, &not_vhd, 64 * 1024, 4096).is_err());
-    assert!(!child_path.exists(), "an invalid parent left a child file behind");
+    assert!(
+        !child_path.exists(),
+        "an invalid parent left a child file behind"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

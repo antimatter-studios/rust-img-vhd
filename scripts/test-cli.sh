@@ -14,9 +14,7 @@
 #     program at our version. If one is shadowed -- a distribution's
 #     another formula's img.vhd, an older install of ours -- the tier fails
 #     with doctor's report: what wins, and the fix.
-#   - the oracle, qemu-img and qemu-io, and python3 (which builds the one
-#     image shape neither we nor qemu-img can create: a differencing VHD),
-#     must resolve.
+#   - the oracle, qemu-img and qemu-io, must resolve.
 # NOTHING SKIPS. A missing tool fails the tier naming what provides it; a
 # tier that tested someone else's img.vhd and reported green would be
 # worse than no tier, and one that skipped the oracle would be a tier that
@@ -54,8 +52,6 @@ for oracle in qemu-img qemu-io; do
 done
 command -v man >/dev/null 2>&1 ||
     refuse "man is not on PATH; tests/cli/test-docs.sh asks it to find each installed page. Install it: \`apt-get install man-db\`."
-command -v python3 >/dev/null 2>&1 ||
-    refuse "python3 is not on PATH; tests/cli/make-differencing.py builds the differencing image. Install it: \`brew install python\`, or \`apt-get install python3\`."
 
 entry="$(command -v rust-img-vhd 2>/dev/null || true)"
 [ -n "$entry" ] || refuse "rust-img-vhd is not on PATH: $INSTALL."
