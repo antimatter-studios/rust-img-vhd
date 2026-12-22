@@ -129,7 +129,9 @@ page and the crates.io download are the same bytes.
 
 The command-line tool is attached to the same release as a tarball per
 platform, `rust-img-vhd-X.Y.Z-darwin-arm64.tar.gz` and
-`rust-img-vhd-X.Y.Z-linux-x86_64.tar.gz`. They are packaged and attested by
+`rust-img-vhd-X.Y.Z-linux-x86_64.tar.gz`. Linux on arm64 has one too,
+and Windows has the same layout as a zip, `rust-img-vhd-X.Y.Z-windows-x86_64.zip`
+and `rust-img-vhd-X.Y.Z-windows-arm64.zip`. They are packaged and attested by
 rust-fs-core's shared `release-cli.yml` workflow, which this repository's
 `release.yml` calls, so that is the workflow their attestations name:
 
