@@ -1,4 +1,0 @@
-### Added
-
-- **`VhdReader::set_saved_state` changes the footer's saved-state flag** (#187). It writes the updated footer with a recomputed checksum to the trailing slot and, for dynamic and differencing images, to the offset-0 mirror, preserving every other footer field, `unique_id` and all guest bytes. A fixed image writes no mirror over guest data, and a failed write leaves at least one valid footer so the image still opens; a read-only reader is refused before anything is written.
-- **`img.vhd IMAGE set vhd.saved_state true|false` updates the flag** (#187). `vhd.saved_state` is the documented allowlist key: unknown keys and values other than `true` or `false` exit 2 and a read-only image exits 1, leaving the image untouched. `qemu-img` still reads the image and the same guest bytes, and `info` and `get` report the new value.

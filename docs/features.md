@@ -46,8 +46,9 @@ States:
 | Writes to dynamic images: BAT allocation, bitmaps, the footer mirror, flushed in a crash-safe order | Supported | 0.2.0; checked by `qemu-img` 0.4.0 (#46) | | `qemu_validation.rs` |
 | Creating a fixed image, its size rounded up to a CHS geometry | Supported | 0.2.0; rounding 0.4.0 | | `qemu_validation.rs` |
 | Creating a dynamic image (`create_dynamic`) | Supported | 0.4.0 (#46) | | `qemu_validation.rs` |
-| Writes to differencing images | Refused (`Error::ReadOnly`) | 0.2.0 | | `tests/cli/test-differencing.sh` |
-| Resizing an image | Not supported | | | `tests/cli/test-unsupported.sh` |
+| Writes to differencing images | Supported | 0.9.0 (#180) | | `synthetic.rs`, `tests/cli/test-differencing.sh` |
+| Resizing an image | Supported (`VhdReader::resize` grows fixed and dynamic; shrinking refused) | 0.9.0 (#192) | #186 | `synthetic.rs`, `tests/cli/test-resize.sh` |
+| Creating a differencing image (`create_differencing`, `img.vhd create --type differencing --parent`) | Supported | 0.9.0 (#190) | | `differencing_create.rs`, `tests/cli/test-create.sh`, `tests/cli/test-differencing.sh` |
 
 ## Interfaces
 
@@ -56,6 +57,8 @@ States:
 | Rust API (`VhdReader`), over a path or any `rust-fs-core` device | Supported | 0.2.0 | | `synthetic.rs` |
 | C ABI returning `FsCoreDevice` handles | Supported | 0.2.0 | | `header_names_the_built_library.rs` |
 | `img.vhd` `info`/`get`, `read`, `write`, `create` (`--features cli`) | Supported | 0.5.0 | | `cli_write.rs`, `tests/cli/test-info.sh`, `tests/cli/test-read.sh`, `tests/cli/test-write.sh`, `tests/cli/test-create.sh` |
-| `img.vhd` `resize`, `set`, and `write` on a differencing image | Not supported (`not implemented`, exit 3) | 0.5.0 | | `tests/cli/test-unsupported.sh`, `tests/cli/test-differencing.sh` |
+| `img.vhd` `set` | Supported (changes `vhd.saved_state` true or false) | 0.9.0 (#193) | #187 | `tests/cli/test-set.sh` |
 | `rust-img-vhd doctor`, man pages, shell completions | Supported | 0.5.0 | | `tests/cli/test-names.sh`, `tests/cli/test-docs.sh` |
 | Building the tool from a checkout or a release tag with no other repository beside it, on Linux and Windows | Supported | 0.6.1 (#148) | | the `standalone` CI job |
+| C ABI creates dynamic images (`vhd_create_dynamic`) | Supported | 0.9.0 (#188) | | `synthetic.rs`, `qemu_validation.rs` |
+| `img.vhd` `resize` | Supported (grows fixed and dynamic; shrinking refused) | 0.9.0 (#192) | #186 | `tests/cli/test-resize.sh` |

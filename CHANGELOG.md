@@ -10,6 +10,39 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-22
+
+### Added
+
+- Releases carry the command-line tool for Windows, as `windows-x86_64` and `windows-arm64` zips.
+
+- **The C ABI creates dynamic VHD images (`vhd_create_dynamic`)** (#188). It takes the path, virtual size in bytes and block size, validates and rounds them as `VhdReader::create_dynamic` does, returns an `FsCoreDevice` handle and reports a refusal through `fs_core_last_error_message()` without creating or truncating the file.
+
+- **A differencing image is created by the library and the CLI.** `VhdReader::create_differencing` writes a valid child with its parent's unique id and file name and returns a writable reader, and `img.vhd create --type differencing --parent` creates one and reports it.
+
+- Writing to differencing VHD images marks only the written sectors in each block bitmap, so every other sector still reads through to the parent.
+
+- **`VhdReader::resize` grows a fixed or dynamic VHD** (#186). `current_size` and the footer's CHS geometry move to the new virtual size with valid checksums on the trailing footer and the offset-0 mirror, while `original_size`, `unique_id`, timestamp and every existing guest byte are preserved; a dynamic image keeps its BAT entries, allocated blocks and bitmaps. Shrinking and differencing images are refused before anything is written.
+- **`img.vhd IMAGE resize SIZE` grows an image** (#186). It reports the new `virtual_size`, rounds up to a whole CHS geometry as `create` does, and refuses zero, non-sector and shrinking sizes, leaving the image untouched.
+
+- **`VhdReader::set_saved_state` changes the footer's saved-state flag** (#187). It writes the updated footer with a recomputed checksum to the trailing slot and, for dynamic and differencing images, to the offset-0 mirror, preserving every other footer field, `unique_id` and all guest bytes. A fixed image writes no mirror over guest data, and a failed write leaves at least one valid footer so the image still opens; a read-only reader is refused before anything is written.
+- **`img.vhd IMAGE set vhd.saved_state true|false` updates the flag** (#187). `vhd.saved_state` is the documented allowlist key: unknown keys and values other than `true` or `false` exit 2 and a read-only image exits 1, leaving the image untouched. `qemu-img` still reads the image and the same guest bytes, and `info` and `get` report the new value.
+
+### Changed
+
+- **The C ABI symbol check is rust-fs-core's, run in place** (#651). `chore staticlib` and CI call `../rust-fs-core/scripts/check-c-abi-symbols.sh`, so this repository keeps no copy of the script or its guard.
+
+- **The C ABI is behind an `ffi` feature, off by default** (#176). `capi`
+  and rust-fs-core's `ffi` module beneath it compile only with
+  `features = ["ffi"]`, so a Rust crate that depends on this one no longer
+  links a second copy of core's `fs_core_*` symbols. A consumer of the C
+  ABI (the static library and `include/img_vhd.h`) must now ask for
+  `ffi`; `chore staticlib` does.
+
+### Fixed
+
+- On Windows, `img.vhd write` refuses the image as its own input and says so; an image smaller than its virtual disk used to be written into itself.
+
 ## [0.8.0] — 2026-12-16
 
 ### Changed
@@ -414,7 +447,8 @@ pull request; a release gathers them into a section here.
 
 - `am-fs-core` dependency moves to 0.2.
 
-[Unreleased]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/antimatter-studios/rust-img-vhd/compare/v0.6.0...v0.6.1
