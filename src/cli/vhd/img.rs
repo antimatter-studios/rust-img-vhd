@@ -112,7 +112,7 @@ fn command() -> Cmd {
         )
         .subcommand(
             Cmd::new("create")
-                .about("Create a new, empty fixed or dynamic image")
+                .about("Create a new, empty fixed, dynamic or differencing image")
                 .arg(
                     Arg::new("size")
                         .value_name("SIZE")
@@ -124,9 +124,16 @@ fn command() -> Cmd {
                     Arg::new("type")
                         .long("type")
                         .value_name("TYPE")
-                        .value_parser(["fixed", "dynamic"])
+                        .value_parser(["fixed", "dynamic", "differencing"])
                         .default_value("dynamic")
-                        .help("fixed: every byte allocated up front; dynamic: blocks allocated as written"),
+                        .help("fixed: every byte allocated up front; dynamic: blocks allocated as written; differencing: a child over --parent"),
+                )
+                .arg(
+                    Arg::new("parent")
+                        .long("parent")
+                        .value_name("PARENT")
+                        .value_parser(value_parser!(OsString))
+                        .help("A differencing image's parent VHD, beside the child"),
                 )
                 .arg(byte_count(
                     "block-size",
@@ -141,9 +148,11 @@ fn command() -> Cmd {
                 .after_help(
                     "Examples:\n  img.vhd new.vhd create 64M\n  \
                      img.vhd new.vhd create 1G --type fixed\n  \
-                     img.vhd new.vhd create 10G --block-size 512K\n\n\
+                     img.vhd new.vhd create 10G --block-size 512K\n  \
+                     img.vhd child.vhd create 8M --type differencing --parent parent.vhd\n\n\
                      The size is rounded up to one the footer's CHS geometry describes, as \
-                     other VHD tools do; `virtual_size` in the report is the size created.",
+                     other VHD tools do; `virtual_size` in the report is the size created. \
+                     A differencing image must be the same virtual size as its parent.",
                 ),
         )
         .subcommand(
@@ -238,8 +247,8 @@ fn run(matches: &ArgMatches) -> Result<Outcome, CliError> {
             image,
             *sub.get_one::<u64>("size").expect("clap requires the size"),
             sub.get_one::<String>("type")
-                .expect("clap defaults the type")
-                == "fixed",
+                .expect("clap defaults the type"),
+            sub.get_one::<OsString>("parent").map(PathBuf::from),
             sub.get_one::<u64>("block-size").copied(),
             sub.get_flag("force"),
         ),
@@ -682,7 +691,8 @@ fn write(image: &Path, offset: u64) -> Result<Outcome, CliError> {
 fn create(
     image: &Path,
     size: u64,
-    fixed: bool,
+    kind: &str,
+    parent: Option<PathBuf>,
     block_size: Option<u64>,
     force: bool,
 ) -> Result<Outcome, CliError> {
@@ -691,10 +701,18 @@ fn create(
             "SIZE {size} is not a positive multiple of 512"
         )));
     }
-    if fixed && block_size.is_some() {
+    if kind == "fixed" && block_size.is_some() {
         return Err(CliError::usage(
             "--block-size is for a dynamic image; a fixed one has no blocks",
         ));
+    }
+    if kind == "differencing" && parent.is_none() {
+        return Err(CliError::usage(
+            "--parent is required for a differencing image",
+        ));
+    }
+    if kind != "differencing" && parent.is_some() {
+        return Err(CliError::usage("--parent is for a differencing image"));
     }
     let block_size = block_size.unwrap_or(DEFAULT_BLOCK_SIZE);
     let block_size = u32::try_from(block_size)
@@ -712,10 +730,13 @@ fn create(
             image.display()
         )));
     }
-    let made = if fixed {
-        VhdReader::create_fixed(image, size)
-    } else {
-        VhdReader::create_dynamic(image, size, block_size)
+    let made = match kind {
+        "fixed" => VhdReader::create_fixed(image, size),
+        "dynamic" => VhdReader::create_dynamic(image, size, block_size),
+        "differencing" => {
+            VhdReader::create_differencing(image, parent.expect("checked above"), size, block_size)
+        }
+        other => unreachable!("clap knows no type {other}"),
     };
     let r = match made {
         Ok(r) => r,

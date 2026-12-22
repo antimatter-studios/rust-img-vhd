@@ -151,6 +151,34 @@ pub fn build_dynamic_header(
     h
 }
 
+/// Compose a 1024-byte dynamic disk header for a differencing child:
+/// BAT at `table_offset` with `max_table_entries` entries of
+/// `block_size` bytes each, carrying the parent's unique id and its file
+/// name as UTF-16BE.
+pub fn build_differencing_header(
+    table_offset: u64,
+    max_table_entries: u32,
+    block_size: u32,
+    parent_unique_id: [u8; 16],
+    parent_name: &str,
+) -> Result<[u8; DYN_HEADER_SIZE]> {
+    let units: Vec<u16> = parent_name.encode_utf16().collect();
+    if units.len() * 2 > at::PARENT_UNICODE_NAME.len() {
+        return Err(Error::Corrupt(
+            "build_differencing_header: parent name is longer than 512 UTF-16 bytes",
+        ));
+    }
+    let mut h = build_dynamic_header(table_offset, max_table_entries, block_size);
+    h[at::PARENT_UNIQUE_ID].copy_from_slice(&parent_unique_id);
+    for (i, unit) in units.iter().enumerate() {
+        let off = at::PARENT_UNICODE_NAME.start + i * 2;
+        h[off..off + 2].copy_from_slice(&unit.to_be_bytes());
+    }
+    let cs = compute_checksum(&h);
+    h[at::CHECKSUM].copy_from_slice(&cs.to_be_bytes());
+    Ok(h)
+}
+
 /// Rewrite an existing dynamic header's BAT location and length,
 /// keeping every other field (block size, parent id/name/locators) and
 /// recomputing the checksum.

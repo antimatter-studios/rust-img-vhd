@@ -11,6 +11,7 @@ mod cli_set;
 #[cfg(feature = "cli")]
 mod cli_write;
 mod corruption;
+mod differencing_create;
 mod every_test_file_is_built;
 mod feature_gated_targets;
 mod ffi_is_opt_in;

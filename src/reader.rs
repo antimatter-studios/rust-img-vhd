@@ -29,7 +29,8 @@ use crate::dynamic::{resize_dynamic_header, DynamicHeader, BAT_UNALLOCATED, DYN_
 use crate::error::{Error, Result};
 use crate::footer::{DiskType, Footer, FOOTER_COOKIE, FOOTER_SIZE};
 use crate::footer_build::{
-    build_dynamic_footer, build_fixed_footer, resize_footer, size_with_exact_geometry,
+    build_differencing_footer, build_dynamic_footer, build_fixed_footer, resize_footer,
+    size_with_exact_geometry,
 };
 use fs_core::{BlockDevice, FileDevice};
 use std::fs::OpenOptions;
@@ -603,6 +604,134 @@ impl VhdReader {
         Self::open_rw(path.as_ref())
     }
 
+    /// Create a fresh, empty differencing VHD at `path` whose parent is
+    /// `parent_path`, and open it read-write.
+    ///
+    /// The parent is opened read-only and must be a valid VHD of the same
+    /// virtual size as the child (after the request is rounded up to a
+    /// whole CHS geometry). Its file name is stored in the child's dynamic
+    /// header as UTF-16BE and must fit the field's 512 bytes; the parent
+    /// is resolved beside the child by that name, exactly as
+    /// [`VhdReader::open`] resolves a differencing image's parent.
+    ///
+    /// The layout is a dynamic image's: a footer copy at offset 0, the
+    /// dynamic header at 512 carrying the parent's `unique_id` and file
+    /// name, the BAT at 1536 with every entry unallocated, and the
+    /// trailing footer at the end. The footer has `disk_type =
+    /// Differencing` and both footer and header carry valid checksums.
+    /// The image is built beside `path` and renamed over it only when
+    /// complete, so a refusal or failure leaves no half-created file
+    /// behind.
+    pub fn create_differencing<P: AsRef<Path>, Q: AsRef<Path>>(
+        path: P,
+        parent_path: Q,
+        virtual_size_bytes: u64,
+        block_size: u32,
+    ) -> Result<Self> {
+        let path = path.as_ref();
+        let parent_path = parent_path.as_ref();
+        if virtual_size_bytes == 0 || !virtual_size_bytes.is_multiple_of(SECTOR_SIZE) {
+            return Err(Error::Corrupt(
+                "create_differencing: virtual_size must be a positive multiple of 512",
+            ));
+        }
+        if !block_size.is_power_of_two() || u64::from(block_size) < SECTOR_SIZE {
+            return Err(Error::Corrupt(
+                "create_differencing: block_size must be a power of two of at least 512",
+            ));
+        }
+        let virtual_size_bytes = size_with_exact_geometry(virtual_size_bytes);
+        let entries = u32::try_from(virtual_size_bytes.div_ceil(u64::from(block_size)))
+            .map_err(|_| Error::Corrupt("create_differencing: more blocks than a BAT can index"))?;
+        if entries > MAX_CREATE_BAT_ENTRIES {
+            return Err(Error::Corrupt(
+                "create_differencing: the block table would exceed 64 MiB; use a larger block size",
+            ));
+        }
+        let parent_name =
+            parent_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or(Error::Corrupt(
+                    "create_differencing: the parent path has no UTF-8 file name",
+                ))?;
+        parent_file_name(parent_name)?;
+        if parent_name.encode_utf16().count() * 2
+            > crate::format::dynamic_offsets::PARENT_UNICODE_NAME.len()
+        {
+            return Err(Error::Corrupt(
+                "create_differencing: the parent's file name is longer than 512 UTF-16 bytes",
+            ));
+        }
+        let parent = Self::open(parent_path)?;
+        if parent.virtual_size() != virtual_size_bytes {
+            return Err(Error::Custom(format!(
+                "create_differencing: virtual_size {} does not match the parent's {}",
+                virtual_size_bytes,
+                parent.virtual_size()
+            )));
+        }
+        let parent_id = parent.footer().unique_id;
+        drop(parent);
+
+        const HEADER_OFFSET: u64 = SECTOR_SIZE;
+        let table_offset = HEADER_OFFSET + DYN_HEADER_SIZE as u64;
+        let table_len = (u64::from(entries) * 4).div_ceil(SECTOR_SIZE) * SECTOR_SIZE;
+        let footer_at = table_offset + table_len;
+        let footer = build_differencing_footer(virtual_size_bytes, HEADER_OFFSET);
+        let header = crate::dynamic::build_differencing_header(
+            table_offset,
+            entries,
+            block_size,
+            parent_id,
+            parent_name,
+        )?;
+
+        let tmp = Self::temp_path(path, "create");
+        let built = (|| -> Result<()> {
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&tmp)?;
+            file.set_len(footer_at + FOOTER_SIZE as u64)?;
+            for (at, bytes) in [
+                (0, &footer[..]),
+                (HEADER_OFFSET, &header[..]),
+                (footer_at, &footer[..]),
+            ] {
+                file.seek(SeekFrom::Start(at))?;
+                file.write_all(bytes)?;
+            }
+            let chunk = vec![0xFFu8; (1 << 20).min(table_len as usize)];
+            file.seek(SeekFrom::Start(table_offset))?;
+            let mut left = table_len;
+            while left > 0 {
+                let n = left.min(chunk.len() as u64) as usize;
+                file.write_all(&chunk[..n])?;
+                left -= n as u64;
+            }
+            file.sync_data()?;
+            Ok(())
+        })();
+        if let Err(e) = built {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        // Open the finished image beside the child's name before it takes
+        // its place: a parent that does not resolve beside the child is
+        // refused here, leaving no file and whatever was at `path` untouched.
+        if let Err(e) = Self::open_rw(&tmp) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        Self::open_rw(path)
+    }
+
     /// Grow the VHD at `path` to at least `virtual_size_bytes` and open
     /// it read-write.
     ///
@@ -777,7 +906,7 @@ impl VhdReader {
         Self::open_rw(p)
     }
 
-    fn resize_temp_path(path: &Path) -> PathBuf {
+    fn temp_path(path: &Path, what: &str) -> PathBuf {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -785,8 +914,12 @@ impl VhdReader {
             .file_name()
             .map(|n| n.to_os_string())
             .unwrap_or_default();
-        name.push(format!(".resize-{}-{n}.tmp", std::process::id()));
+        name.push(format!(".{what}-{}-{n}.tmp", std::process::id()));
         path.with_file_name(name)
+    }
+
+    fn resize_temp_path(path: &Path) -> PathBuf {
+        Self::temp_path(path, "resize")
     }
 
     pub fn virtual_size(&self) -> u64 {
