@@ -72,7 +72,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: qemu cross-validation tests
-        run: cargo test --locked --features qemu-validation --test qemu_validation
+        run: cargo test --locked --features qemu-validation,ffi --test qemu_validation
 
   publish:
     name: publish to crates.io
