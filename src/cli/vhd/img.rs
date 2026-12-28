@@ -570,10 +570,8 @@ fn read(
                 temp.as_file_mut().set_len(length).map_err(io)?;
                 temp.as_file().sync_all().map_err(io)
             })();
-            if let Err(e) = copied {
-                // Dropping the NamedTempFile removes the staging file.
-                return Err(e);
-            }
+            // Dropping the NamedTempFile removes the staging file on error.
+            copied?;
             temp.persist(&dest).map_err(|e| {
                 CliError::failed(format!("rename to {}: {}", dest.display(), e.error))
             })?;
