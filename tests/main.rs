@@ -7,6 +7,8 @@ mod common;
 mod changelog;
 mod ci_profile;
 #[cfg(feature = "cli")]
+mod cli_read;
+#[cfg(feature = "cli")]
 mod cli_set;
 #[cfg(feature = "cli")]
 mod cli_write;

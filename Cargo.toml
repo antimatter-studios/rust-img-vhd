@@ -166,7 +166,7 @@ name = "qemu_validation"
 path = "tests/qemu_validation.rs"
 required-features = ["qemu-validation"]
 
-# The integration suites, as one program. tests/cli_write.rs is a module
+# The integration suites, as one program. tests/cli_read.rs and tests/cli_write.rs are modules
 # here behind `#[cfg(feature = "cli")]`: it runs the built binary, which
 # only a `cli` build has.
 [[test]]
