@@ -484,10 +484,11 @@ fn range(size: u64, offset: Option<u64>, length: Option<u64>) -> Result<(u64, u6
 
 /// Stream the guest's bytes. Each chunk is read before it is written, so
 /// an image that turns out unreadable part-way stops with status 1; what
-/// can be refused up front (no image, a range past the end) is refused
-/// before a byte is written. `-o FILE` writes `FILE.partial` and renames
-/// it, so FILE is never left half written, and skips runs of zeros so a
-/// mostly empty disk makes a sparse file.
+/// can be refused up front (no image, a range past the end, an output that
+/// aliases the image) is refused before a byte is written. `-o FILE` stages
+/// into a private temporary file beside FILE and persists it atomically, so
+/// FILE is never left half written, and skips runs of zeros so a mostly
+/// empty disk makes a sparse file.
 fn read(
     image: &Path,
     offset: Option<u64>,
@@ -523,14 +524,32 @@ fn read(
             }
         }
         Some(dest) => {
-            let mut partial = dest.as_os_str().to_owned();
-            partial.push(".partial");
-            let partial = PathBuf::from(partial);
+            // Replacing the image being read would destroy the source; any
+            // spelling or symlink that resolves to the same file counts.
+            if let (Ok(output), Ok(source)) = (
+                same_file::Handle::from_path(&dest),
+                same_file::Handle::from_path(image),
+            ) {
+                if output == source {
+                    return Err(CliError::failed(format!(
+                        "{}: output is the image being read",
+                        dest.display()
+                    )));
+                }
+            }
+            let parent = dest
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let io = |e: std::io::Error| CliError::failed(format!("write {}: {e}", dest.display()));
+            // An unpredictable name in the destination directory, created
+            // with create_new at mode 0600, so a stale predictable path or
+            // symlink cannot redirect or clobber the staging file.
+            let mut temp = tempfile::Builder::new()
+                .prefix(".img.vhd.")
+                .tempfile_in(parent)
+                .map_err(io)?;
             let copied = (|| -> Result<(), CliError> {
-                let io = |e: std::io::Error| {
-                    CliError::failed(format!("write {}: {e}", partial.display()))
-                };
-                let mut f = std::fs::File::create(&partial).map_err(io)?;
                 let mut at = offset;
                 let end = offset + length;
                 while at < end {
@@ -538,23 +557,24 @@ fn read(
                     r.read_at(at, &mut buf[..n])
                         .map_err(|e| vhd_error(image, e))?;
                     if buf[..n].iter().all(|b| *b == 0) {
-                        f.seek(SeekFrom::Current(n as i64)).map_err(io)?;
+                        temp.as_file_mut()
+                            .seek(SeekFrom::Current(n as i64))
+                            .map_err(io)?;
                     } else {
-                        f.write_all(&buf[..n]).map_err(io)?;
+                        temp.as_file_mut().write_all(&buf[..n]).map_err(io)?;
                     }
                     at += n as u64;
                 }
                 // A trailing run of zeros was skipped, not written: the
                 // length is set, not implied.
-                f.set_len(length).map_err(io)?;
-                f.sync_all().map_err(io)
+                temp.as_file_mut().set_len(length).map_err(io)?;
+                temp.as_file().sync_all().map_err(io)
             })();
-            if let Err(e) = copied {
-                let _ = std::fs::remove_file(&partial);
-                return Err(e);
-            }
-            std::fs::rename(&partial, &dest)
-                .map_err(|e| CliError::failed(format!("rename to {}: {e}", dest.display())))?;
+            // Dropping the NamedTempFile removes the staging file on error.
+            copied?;
+            temp.persist(&dest).map_err(|e| {
+                CliError::failed(format!("rename to {}: {}", dest.display(), e.error))
+            })?;
         }
     }
     Ok(Outcome::done())
