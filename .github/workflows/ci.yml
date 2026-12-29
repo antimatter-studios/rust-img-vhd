@@ -202,7 +202,7 @@ jobs:
         # the runner is gone, which the `trap` it replaces could not do, and
         # it is why the quiet failure loses nothing.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-test-${{ matrix.os }}
           path: rust-img-vhd/tmp/logs/
@@ -330,7 +330,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh release 228
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-release
           path: rust-img-vhd/tmp/logs/
@@ -425,7 +425,7 @@ jobs:
         run: cargo clippy --locked --features qemu-validation,ffi --test qemu_validation -- -D warnings
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-qemu
           path: rust-img-vhd/tmp/logs/
@@ -607,7 +607,7 @@ jobs:
           bash ../../../rust-fs-core/scripts/package-cli.sh "$version" linux-x86_64 ../../target/release
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli
           path: rust-img-vhd/tmp/logs/
@@ -725,7 +725,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh cli 272
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli-windows-x86_64
           path: rust-img-vhd/tmp/logs/
@@ -838,7 +838,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh cli 272
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli-windows-arm64
           path: rust-img-vhd/tmp/logs/
@@ -927,6 +927,14 @@ jobs:
         working-directory: rust-img-vhd
         shell: bash
         run: bash ../rust-fs-core/scripts/tier.sh semver semver 40 4000 -- bash ../rust-fs-core/scripts/semver-check.sh
+      - name: keep the tier log
+        if: always()
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
+        with:
+          name: tier-logs-semver
+          path: rust-img-vhd/tmp/logs/
+          if-no-files-found: warn
+          retention-days: 7
 
   ci-ok:
     name: ci-ok
