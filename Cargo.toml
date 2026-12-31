@@ -101,7 +101,7 @@ same-file = { version = "1.0.6", optional = true }
 # conformance set, which src/salvage.rs implements.
 # Core 0.7 makes the C ABI opt-in, and so does this crate: `ffi` is not
 # listed here but turned on by this crate's own `ffi` feature (#176).
-rust-fs-core = { version = "0.7.1", features = ["layers"] }
+rust-fs-core = { version = "0.8.0", features = ["layers"] }
 # Salvage evidence is plain serializable data, as core's trait requires.
 # MIT/Apache-2.0.
 serde = { version = "1", features = ["derive"] }
@@ -132,7 +132,7 @@ toml = "1.1.5"
 # memory, and 0.5.2 is the first release with it. The salvage conformance
 # set's SourceDriver, which reads its images from those files, ships in the
 # same release. A consumer of this crate never sees the feature.
-rust-fs-core = { version = "0.7.1", features = ["layers", "test-support"] }
+rust-fs-core = { version = "0.8.0", features = ["layers", "test-support"] }
 
 [profile.release]
 lto = true
