@@ -96,9 +96,9 @@ vars:
   # libimg_vhd.a. The header mirrors the lib name, not the package name.
   LIBNAME: img_vhd
   # The core tag release-cli is called at and this crate is published against;
-  # v0.8.0 carries release-cli's draft-create/publish-last flow and `crate`
+  # v0.8.1 carries release-cli's draft-create/publish-last flow and `crate`
   # input (rust-fs-core#674, #675).
-  FS_CORE_REF: v0.8.0
+  FS_CORE_REF: v0.8.1
 
 tasks:
   staticlib:
