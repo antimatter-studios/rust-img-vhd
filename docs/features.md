@@ -62,3 +62,4 @@ States:
 | Building the tool from a checkout or a release tag with no other repository beside it, on Linux and Windows | Supported | 0.6.1 (#148) | | the `standalone` CI job |
 | C ABI creates dynamic images (`vhd_create_dynamic`) | Supported | 0.9.0 (#188) | | `synthetic.rs`, `qemu_validation.rs` |
 | `img.vhd` `resize` | Supported (grows fixed and dynamic; shrinking refused) | 0.9.0 (#192) | #186 | `tests/cli/test-resize.sh` |
+| `img.vhd read -o` stages atomically in a private temporary file and refuses an output aliasing the image | Supported | 0.10.0 (#203) | | `tests/cli_read.rs` |
